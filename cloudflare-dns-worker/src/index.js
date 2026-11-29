@@ -339,6 +339,19 @@ async function deleteAccount(request,env,headers) {
     if(!lookup.ok||!identityData.users?.length)return jsonResponse({error:"Your session is invalid or expired. Sign in again and retry."},401,headers);
     identity=identityData.users[0];
     if(!identity.localId||identity.disabled)return jsonResponse({error:"This account cannot be deleted from the current session."},403,headers);
+    // accounts:lookup validates the token signature; now enforce Firebase's recent-login
+    // requirement before performing any destructive Firestore operation.
+    let claims;
+    try {
+      const payload=idToken.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");
+      claims=JSON.parse(atob(payload.padEnd(Math.ceil(payload.length/4)*4,"=")));
+    } catch {
+      return jsonResponse({error:"Your session token is invalid. Sign in again and retry."},401,headers);
+    }
+    const now=Math.floor(Date.now()/1000);
+    if(!Number.isInteger(claims.auth_time)||now-claims.auth_time>300||claims.auth_time>now+60) {
+      return jsonResponse({error:"For your security, sign in again immediately before deleting your account."},401,headers);
+    }
   } catch(error) {
     return jsonResponse({error:"Unable to verify your Firebase session. Please retry."},502,headers);
   }
