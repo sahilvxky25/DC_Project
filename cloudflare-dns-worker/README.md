@@ -73,3 +73,12 @@ For Firebase service-account permissions, Razorpay webhook setup, test checklist
 - Live mode shows actual DNS referrals and returned records. It does not fabricate root/TLD/authoritative steps from a recursive DoH answer.
 - DNS infrastructure or hosting network policies can cause individual traces to fail. The interface displays the returned error.
 - Add Cloudflare rate limiting/WAF protections to public payment endpoints and monitor Worker usage. CORS is not a security boundary.
+
+
+## Account deletion API
+
+The Worker exposes `POST /api/account/delete`. The authenticated frontend must first re-authenticate the user (password or Google), then send a fresh Firebase ID token as a Bearer token and the exact confirmation value `DELETE`. The Worker verifies the token against Firebase Authentication, removes the account's Firestore documents and nested subcollections, removes league member entries without deleting other learners' data, anonymizes matching contribution records for reconciliation, and finally deletes the Firebase Authentication account.
+
+Add the browser Firebase Web API key as the Worker secret `FIREBASE_WEB_API_KEY` (Firebase Console → Project settings → General → Your apps). This is the public web API key used by the Identity Toolkit REST API; storing it as a Worker secret keeps the deletion endpoint configuration centralized. Keep `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` as existing Worker secrets. Never send service-account credentials to the browser.
+
+If deletion reports an error, do not manually remove Firestore records: retry from the still-authenticated account after the underlying service/configuration issue is fixed.
