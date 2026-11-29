@@ -396,7 +396,8 @@ export default {
   async fetch(request,env) {
     const url=new URL(request.url),cors=corsHeaders(request,env||{});
     if(request.method==="OPTIONS")return new Response(null,{headers:cors});
-    if(url.pathname==="/api/account/delete")return request.method==="POST"?deleteAccount(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);\n     if(url.pathname==="/api/create-order")return request.method==="POST"?createRazorpayOrder(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
+    if(url.pathname==="/api/account/delete")return request.method==="POST"?deleteAccount(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
+    if(url.pathname==="/api/create-order")return request.method==="POST"?createRazorpayOrder(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/verify-payment")return request.method==="POST"?verifyRazorpayPayment(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/razorpay-webhook")return request.method==="POST"?handleWebhook(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/health")return jsonResponse({ok:true,service:"DC_Project DNS and Razorpay API",checks:{accountDeletion:!!env.FIREBASE_WEB_API_KEY,razorpay:!!(env.RAZORPAY_KEY_ID&&env.RAZORPAY_KEY_SECRET),firebase:!!(env.FIREBASE_CLIENT_EMAIL&&env.FIREBASE_PRIVATE_KEY),webhook:!!env.RAZORPAY_WEBHOOK_SECRET}},200,cors);
