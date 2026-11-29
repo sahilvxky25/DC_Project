@@ -1,5 +1,5 @@
 /* Real email/password authentication through Firebase Auth. */
-import { auth } from './firebase-client.js';
+import { auth } from './firebase-client.js';\nimport { RAZORPAY_API_BASE_URL } from '../app/support-config.js';
 import { activateGuestProgress, activateProgressForUser, deactivateProgressUser, flushProgressSync } from '../core/storage.js';
 import {
   browserLocalPersistence,
@@ -41,6 +41,16 @@ const profileSignUpBtn = document.getElementById('profileSignUpBtn');
 const profileSyncBtn = document.getElementById('profileSyncBtn');
 const guestContinueBtn = document.getElementById('guest-continue-btn');
 const changePasswordBtn = document.getElementById('changePasswordBtn');
+const deleteAccountBtn = document.getElementById('deleteAccountBtn');
+const deleteAccountDialog = document.getElementById('deleteAccountDialog');
+const deleteAccountForm = document.getElementById('deleteAccountForm');
+const deleteAccountPassword = document.getElementById('deleteAccountPassword');
+const deleteAccountConfirmation = document.getElementById('deleteAccountConfirmation');
+const deleteAccountMessage = document.getElementById('deleteAccountMessage');
+const deleteAccountSubmit = document.getElementById('deleteAccountSubmit');
+const cancelDeleteAccount = document.getElementById('cancelDeleteAccount');
+const deleteAccountLoading = document.getElementById('delete-account-loading');
+
 const editUsernameBtn = document.getElementById('editUsernameBtn');
 const editUsernameDialog = document.getElementById('editUsernameDialog');
 const editUsernameForm = document.getElementById('editUsernameForm');
@@ -150,7 +160,7 @@ function renderProfile(user) {
   profileSyncBtn.hidden = true;
   editUsernameBtn.hidden = false;
   changePasswordBtn.hidden = !user.providerData.some(provider => provider.providerId === 'password');
-  logoutBtn.hidden = false;
+  logoutBtn.hidden = false;\n  deleteAccountBtn.hidden = false;
   profileBtn.setAttribute('aria-label', `User Profile: ${name}`);
 }
 
@@ -165,7 +175,7 @@ function renderGuestProfile() {
   profileSyncBtn.hidden = false;
   editUsernameBtn.hidden = true;
   changePasswordBtn.hidden = true;
-  logoutBtn.hidden = true;
+  logoutBtn.hidden = true;\n  deleteAccountBtn.hidden = true;
   profileBtn.setAttribute('aria-label', 'Guest Mode. Sign in or create an account to unlock cloud features.');
 }
 
@@ -676,7 +686,94 @@ editUsernameForm.addEventListener('submit', async event => {
   }
 });
 
-logoutBtn.addEventListener('click', async () => {
+
+function setDeleteAccountMessage(message, success = false) {
+  deleteAccountMessage.textContent = message;
+  deleteAccountMessage.classList.toggle('is-success', success);
+}
+function setDeleteAccountLoading(loading) {
+  deleteAccountLoading.hidden = !loading;
+  deleteAccountDialog.setAttribute('aria-busy', String(loading));
+  deleteAccountSubmit.disabled = loading;
+  cancelDeleteAccount.disabled = loading;
+}
+deleteAccountBtn.addEventListener('click', () => {
+  closeProfileMenu();
+  const user = auth.currentUser;
+  if (!user) return;
+  deleteAccountPassword.hidden = !user.providerData.some(p => p.providerId === 'password');
+  deleteAccountPassword.querySelector('input').required = !deleteAccountPassword.hidden;
+  deleteAccountConfirmation.value = '';
+  deleteAccountForm.reset();
+  setDeleteAccountMessage('');
+  deleteAccountDialog.showModal();
+});
+cancelDeleteAccount.addEventListener('click', () => {
+  if (deleteAccountDialog.getAttribute('aria-busy') === 'true') return;
+  deleteAccountDialog.close();
+  deleteAccountForm.reset();
+  setDeleteAccountMessage('');
+});
+deleteAccountForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    setDeleteAccountMessage('Your session is unavailable. Sign in again before deleting your account.');
+    return;
+  }
+  if (deleteAccountConfirmation.value.trim() !== 'DELETE') {
+    setDeleteAccountMessage('Type DELETE exactly to confirm permanent account deletion.');
+    deleteAccountConfirmation.focus();
+    return;
+  }
+  setDeleteAccountLoading(true);
+  setDeleteAccountMessage('Re-authenticating your account...');
+  try {
+    const providers = user.providerData.map(p => p.providerId);
+    if (providers.includes('password')) {
+      const password = deleteAccountPassword.querySelector('input').value;
+      if (!password) throw new Error('Enter your current password to continue.');
+      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+    } else if (providers.includes('google.com')) {
+      await reauthenticateWithPopup(user, googleProvider);
+    } else {
+      throw new Error('This sign-in method cannot re-authenticate in this browser. Sign out and sign in again, then retry.');
+    }
+    setDeleteAccountMessage('Securely deleting your account and associated learning data...');
+    const idToken = await user.getIdToken(true);
+    const response = await fetch(`${RAZORPAY_API_BASE_URL}/api/account/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+      body: JSON.stringify({ confirmation: 'DELETE' })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.deleted) {
+      throw new Error(result.error || 'The account could not be deleted. Your sign-in account is still active.');
+    }
+    const uid = user.uid;
+    deactivateProgressUser();
+    try { localStorage.removeItem(`dcl.v2.user.${uid}`); } catch {}
+    try { sessionStorage.clear(); } catch {}
+    deleteAccountDialog.close();
+    authScreenRequested = false;
+    await signOut(auth);
+    showAuthLoading('Account deleted. Returning to guest mode...');
+    window.location.hash = '#/';
+    // Firebase's auth-state listener switches to guest mode after sign-out.
+  } catch (error) {
+    const messages = {
+      'auth/wrong-password': 'The current password is incorrect.',
+      'auth/invalid-credential': 'The current password is incorrect.',
+      'auth/requires-recent-login': 'Please sign in again, then retry account deletion.',
+      'auth/popup-closed-by-user': 'Google re-authentication was cancelled.',
+      'auth/network-request-failed': 'Network error. Check your connection and try again.'
+    };
+    setDeleteAccountMessage(messages[error?.code] || error.message || 'Unable to delete your account. Please try again.');
+  } finally {
+    setDeleteAccountLoading(false);
+  }
+});
+\nlogoutBtn.addEventListener('click', async () => {
   logoutBtn.disabled = true;
   closeProfileMenu();
   showAppAuthLoading('Signing you out...');
