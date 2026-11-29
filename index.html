@@ -173,7 +173,8 @@
               <button class="profile-menu-item" id="profileSignUpBtn" type="button">Create Account</button>
               <button class="profile-menu-item" id="profileSyncBtn" type="button">Sync with Cloud</button>
               <button class="profile-menu-item" id="editUsernameBtn" type="button">Edit Username</button>
-              <button class="profile-menu-item" id="changePasswordBtn" type="button">Change Password</button>\n              <button class="profile-menu-item danger" id="deleteAccountBtn" type="button" hidden>Delete Account</button>
+              <button class="profile-menu-item" id="changePasswordBtn" type="button">Change Password</button>
+              <button class="profile-menu-item danger" id="deleteAccountBtn" type="button" hidden>Delete Account</button>
               <button class="profile-menu-item danger" id="logoutBtn" type="button">Log out</button>
             </div>
           </div>
@@ -474,7 +475,8 @@
           </div>
         </form>
       </dialog>
-\n    <!-- Guest users can see the Assistant entry point, but the client and API both require a verified account. -->
+
+    <!-- Guest users can see the Assistant entry point, but the client and API both require a verified account. -->
     <aside class="chatbot-widget" aria-label="BitSecure assistant">
       <section class="chatbot-panel" id="chatbotPanel" aria-label="Chat assistant" aria-live="polite" hidden>
         <header class="chatbot-panel-header">
