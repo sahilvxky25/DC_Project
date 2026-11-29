@@ -238,7 +238,121 @@ async function verifyRazorpayPayment(request,env,headers) {
     return jsonResponse({verified:true,status:"captured",order_id:orderId,payment_id:paymentId},200,headers);
   } catch(error){return jsonResponse({verified:false,error:error.message||"Unable to verify payment."},502,headers);}
 }
-async function handleWebhook(request,env,headers) {
+
+async function firestoreListDocuments(env,collectionPath) {
+  const token=await firestoreAccessToken(env), all=[];
+  let pageToken="";
+  do {
+    const params=new URLSearchParams({pageSize:"1000"});
+    if(pageToken)params.set("pageToken",pageToken);
+    const response=await fetch(firestoreDocUrl(env,collectionPath)+"?"+params,{headers:{Authorization:"Bearer "+token}});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error?.message||"Unable to enumerate account data.");
+    all.push(...(data.documents||[]));
+    pageToken=data.nextPageToken||"";
+  } while(pageToken);
+  return all;
+}
+async function firestoreListCollectionIds(env,documentPath) {
+  const token=await firestoreAccessToken(env);
+  const response=await fetch(firestoreDocUrl(env,documentPath)+":listCollectionIds",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({pageSize:1000})});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.error?.message||"Unable to enumerate nested account data.");
+  return data.collectionIds||[];
+}
+async function firestoreDeleteDocument(env,documentPath) {
+  const token=await firestoreAccessToken(env);
+  const response=await fetch(firestoreDocUrl(env,documentPath),{method:"DELETE",headers:{Authorization:"Bearer "+token}});
+  if(!response.ok&&response.status!==404) {
+    const data=await response.json().catch(()=>({}));
+    throw new Error(data.error?.message||"Unable to delete account data.");
+  }
+}
+async function firestoreDeleteTree(env,documentPath) {
+  const collectionIds=await firestoreListCollectionIds(env,documentPath);
+  for(const collectionId of collectionIds) {
+    const children=await firestoreListDocuments(env,documentPath+"/"+collectionId);
+    for(const child of children) {
+      const childPath=child.name.split("/documents/")[1];
+      if(childPath)await firestoreDeleteTree(env,childPath);
+    }
+  }
+  await firestoreDeleteDocument(env,documentPath);
+}
+async function firestoreUpdateFields(env,documentPath,fields) {
+  const mask=Object.keys(fields).map(k=>"updateMask.fieldPaths="+encodeURIComponent(k)).join("&");
+  return firestoreRequest(env,documentPath,"PATCH",{fields},"?"+mask);
+}
+async function removeLeagueMemberships(env,uid) {
+  const weeks=await firestoreListDocuments(env,"leagueWeeks");
+  for(const week of weeks) {
+    const weekPath=week.name.split("/documents/")[1];
+    if(!weekPath)continue;
+    const batches=await firestoreListDocuments(env,weekPath+"/batches");
+    for(const batch of batches) {
+      const batchPath=batch.name.split("/documents/")[1];
+      if(!batchPath)continue;
+      const members=await firestoreListDocuments(env,batchPath+"/members");
+      const own=members.find(member=>member.name.split("/").pop()===uid);
+      if(!own)continue;
+      await firestoreDeleteTree(env,own.name.split("/documents/")[1]);
+      const count=Math.max(0,Number(batch.fields?.memberCount?.integerValue||0)-1);
+      await firestoreUpdateFields(env,batchPath,{memberCount:fsInteger(count),updatedAt:fsTimestamp(new Date().toISOString())});
+    }
+  }
+}
+async function anonymizeContributions(env,uid,email) {
+  const docs=await firestoreListDocuments(env,"contributions");
+  for(const item of docs) {
+    const fields=item.fields||{};
+    const owner=fields.userId?.stringValue||"";
+    const address=fields.email?.stringValue||"";
+    if(owner===uid||(email&&address.toLowerCase()===email.toLowerCase())) {
+      const path=item.name.split("/documents/")[1];
+      if(path)await firestoreUpdateFields(env,path,{userId:fsString(""),email:fsString("")});
+    }
+  }
+}
+async function deleteFirebaseAccount(env,idToken) {
+  if(!env.FIREBASE_WEB_API_KEY)throw new Error("Account deletion is not configured: add FIREBASE_WEB_API_KEY to Worker secrets.");
+  const response=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete?key="+encodeURIComponent(env.FIREBASE_WEB_API_KEY),{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idToken})
+  });
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.error?.message||"Firebase could not delete the authentication account.");
+  return data;
+}
+async function deleteAccount(request,env,headers) {
+  const authorization=request.headers.get("Authorization")||"";
+  const match=authorization.match(/^Bearer ([A-Za-z0-9._-]+)$/);
+  if(!match)return jsonResponse({error:"A valid signed-in session is required."},401,headers);
+  let body;try{body=await request.json();}catch{return jsonResponse({error:"Request body must be valid JSON."},400,headers);}
+  if(body?.confirmation!=="DELETE")return jsonResponse({error:"Type DELETE to confirm account deletion."},400,headers);
+  if(!env.FIREBASE_WEB_API_KEY)return jsonResponse({error:"Account deletion is not configured. Add FIREBASE_WEB_API_KEY to the Cloudflare Worker secrets."},503,headers);
+  const idToken=match[1];
+  let identity;
+  try {
+    const lookup=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="+encodeURIComponent(env.FIREBASE_WEB_API_KEY),{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idToken})
+    });
+    const identityData=await lookup.json().catch(()=>({}));
+    if(!lookup.ok||!identityData.users?.length)return jsonResponse({error:"Your session is invalid or expired. Sign in again and retry."},401,headers);
+    identity=identityData.users[0];
+    if(!identity.localId||identity.disabled)return jsonResponse({error:"This account cannot be deleted from the current session."},403,headers);
+  } catch(error) {
+    return jsonResponse({error:"Unable to verify your Firebase session. Please retry."},502,headers);
+  }
+  try {
+    await removeLeagueMemberships(env,identity.localId);
+    await anonymizeContributions(env,identity.localId,identity.email||"");
+    await firestoreDeleteTree(env,"users/"+identity.localId);
+    await deleteFirebaseAccount(env,idToken);
+    return jsonResponse({deleted:true},200,headers);
+  } catch(error) {
+    return jsonResponse({deleted:false,error:error.message||"Account deletion failed. Retry after checking the Worker configuration."},502,headers);
+  }
+}
+\nasync function handleWebhook(request,env,headers) {
   if(!env.RAZORPAY_WEBHOOK_SECRET)return jsonResponse({error:"Webhook is not configured."},503,headers);
   const raw=await request.text();
   const signature=request.headers.get("x-razorpay-signature")||"";
@@ -282,10 +396,10 @@ export default {
   async fetch(request,env) {
     const url=new URL(request.url),cors=corsHeaders(request,env||{});
     if(request.method==="OPTIONS")return new Response(null,{headers:cors});
-    if(url.pathname==="/api/create-order")return request.method==="POST"?createRazorpayOrder(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
+    if(url.pathname==="/api/account/delete")return request.method==="POST"?deleteAccount(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);\n     if(url.pathname==="/api/create-order")return request.method==="POST"?createRazorpayOrder(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/verify-payment")return request.method==="POST"?verifyRazorpayPayment(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/razorpay-webhook")return request.method==="POST"?handleWebhook(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
-    if(url.pathname==="/health")return jsonResponse({ok:true,service:"DC_Project DNS and Razorpay API",checks:{razorpay:!!(env.RAZORPAY_KEY_ID&&env.RAZORPAY_KEY_SECRET),firebase:!!(env.FIREBASE_CLIENT_EMAIL&&env.FIREBASE_PRIVATE_KEY),webhook:!!env.RAZORPAY_WEBHOOK_SECRET}},200,cors);
+    if(url.pathname==="/health")return jsonResponse({ok:true,service:"DC_Project DNS and Razorpay API",checks:{accountDeletion:!!env.FIREBASE_WEB_API_KEY,razorpay:!!(env.RAZORPAY_KEY_ID&&env.RAZORPAY_KEY_SECRET),firebase:!!(env.FIREBASE_CLIENT_EMAIL&&env.FIREBASE_PRIVATE_KEY),webhook:!!env.RAZORPAY_WEBHOOK_SECRET}},200,cors);
     if(url.pathname!=="/trace")return jsonResponse({error:"Use /trace?name=example.com&type=A or the /api payment routes."},404,cors);
     const name=validName(url.searchParams.get("name")),type=(url.searchParams.get("type")||"A").toUpperCase();
     if(!name||!TYPES[type])return jsonResponse({error:"Enter a valid public domain and a supported record type."},400,cors);
