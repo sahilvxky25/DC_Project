@@ -38,7 +38,7 @@ We do not describe or operate BitSecure as a data-broker service, and we do not 
 
 Account-related learning progress may remain in Firestore while associated with your account. Browser data remains until it is cleared by you or removed by the browser. Exact retention periods depend on the relevant service and are not currently stated as a fixed duration.
 
-The current website does not provide a verified self-service account/data deletion workflow. To request help with access, correction, or deletion, contact the project maintainers using the [BitSecure GitHub repository](https://github.com/sahilvxky25/DC_Project). **Do not include passwords, verification codes, or sensitive personal information in a public issue.** A dedicated privacy contact address should be added here before the project is presented as having a formal privacy-request channel.
+Signed-in users can initiate permanent account deletion from **User Profile → Delete Account**. The workflow requires recent re-authentication and an explicit typed confirmation. It removes the Firebase Authentication account, account-owned Firestore documents and nested subcollections, current league membership, and the account-specific browser progress cache. Guest-mode progress stored separately on the device is not deleted. Payment transaction records are retained where needed for financial reconciliation, with account-identifying fields detached from the deleted account. Deletion can fail if Firebase/Cloudflare services are unavailable; the interface reports the failure rather than claiming success. **Do not include passwords, verification codes, or sensitive personal information in a public issue.**
 
 ## 7. Security
 
