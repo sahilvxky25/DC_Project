@@ -162,7 +162,8 @@ function renderProfile(user) {
   profileSyncBtn.hidden = true;
   editUsernameBtn.hidden = false;
   changePasswordBtn.hidden = !user.providerData.some(provider => provider.providerId === 'password');
-  logoutBtn.hidden = false;\n  deleteAccountBtn.hidden = false;
+  logoutBtn.hidden = false;
+  deleteAccountBtn.hidden = false;
   profileBtn.setAttribute('aria-label', `User Profile: ${name}`);
 }
 
@@ -177,7 +178,8 @@ function renderGuestProfile() {
   profileSyncBtn.hidden = false;
   editUsernameBtn.hidden = true;
   changePasswordBtn.hidden = true;
-  logoutBtn.hidden = true;\n  deleteAccountBtn.hidden = true;
+  logoutBtn.hidden = true;
+  deleteAccountBtn.hidden = true;
   profileBtn.setAttribute('aria-label', 'Guest Mode. Sign in or create an account to unlock cloud features.');
 }
 
@@ -774,7 +776,8 @@ deleteAccountForm.addEventListener('submit', async event => {
     setDeleteAccountLoading(false);
   }
 });
-\nlogoutBtn.addEventListener('click', async () => {
+
+logoutBtn.addEventListener('click', async () => {
   logoutBtn.disabled = true;
   closeProfileMenu();
   showAppAuthLoading('Signing you out...');
