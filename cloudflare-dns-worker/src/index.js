@@ -352,7 +352,8 @@ async function deleteAccount(request,env,headers) {
     return jsonResponse({deleted:false,error:error.message||"Account deletion failed. Retry after checking the Worker configuration."},502,headers);
   }
 }
-\nasync function handleWebhook(request,env,headers) {
+
+async function handleWebhook(request,env,headers) {
   if(!env.RAZORPAY_WEBHOOK_SECRET)return jsonResponse({error:"Webhook is not configured."},503,headers);
   const raw=await request.text();
   const signature=request.headers.get("x-razorpay-signature")||"";
