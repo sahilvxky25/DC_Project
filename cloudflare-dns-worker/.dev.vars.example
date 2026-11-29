@@ -3,3 +3,7 @@
 RAZORPAY_KEY_ID=rzp_test_replace_with_your_key_id
 RAZORPAY_KEY_SECRET=replace_with_your_test_key_secret
 ALLOWED_ORIGIN=http://localhost:8000
+FIREBASE_PROJECT_ID=bit-7ce8a
+FIREBASE_WEB_API_KEY=replace_with_your_firebase_web_api_key
+FIREBASE_CLIENT_EMAIL=replace_with_service_account_email
+FIREBASE_PRIVATE_KEY=replace_with_service_account_private_key
