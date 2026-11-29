@@ -17,7 +17,8 @@ import {
   signInWithRedirect,
   signOut,
   updateProfile,
-  updatePassword
+  updatePassword,
+  reauthenticateWithPopup
 } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js';
 
 const loginScreen = document.getElementById('login-screen');
@@ -753,11 +754,10 @@ deleteAccountForm.addEventListener('submit', async event => {
     const uid = user.uid;
     deactivateProgressUser();
     try { localStorage.removeItem(`dcl.v2.user.${uid}`); } catch {}
-    try { sessionStorage.clear(); } catch {}
+    // Leave unrelated session and guest-mode state untouched.
     deleteAccountDialog.close();
     authScreenRequested = false;
     await signOut(auth);
-    showAuthLoading('Account deleted. Returning to guest mode...');
     window.location.hash = '#/';
     // Firebase's auth-state listener switches to guest mode after sign-out.
   } catch (error) {
