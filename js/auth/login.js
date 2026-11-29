@@ -1,5 +1,6 @@
 /* Real email/password authentication through Firebase Auth. */
-import { auth } from './firebase-client.js';\nimport { RAZORPAY_API_BASE_URL } from '../app/support-config.js';
+import { auth } from './firebase-client.js';
+import { RAZORPAY_API_BASE_URL } from '../app/support-config.js';
 import { activateGuestProgress, activateProgressForUser, deactivateProgressUser, flushProgressSync } from '../core/storage.js';
 import {
   browserLocalPersistence,
