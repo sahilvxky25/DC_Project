@@ -173,7 +173,7 @@
               <button class="profile-menu-item" id="profileSignUpBtn" type="button">Create Account</button>
               <button class="profile-menu-item" id="profileSyncBtn" type="button">Sync with Cloud</button>
               <button class="profile-menu-item" id="editUsernameBtn" type="button">Edit Username</button>
-              <button class="profile-menu-item" id="changePasswordBtn" type="button">Change Password</button>
+              <button class="profile-menu-item" id="changePasswordBtn" type="button">Change Password</button>\n              <button class="profile-menu-item danger" id="deleteAccountBtn" type="button" hidden>Delete Account</button>
               <button class="profile-menu-item danger" id="logoutBtn" type="button">Log out</button>
             </div>
           </div>
@@ -451,7 +451,30 @@
           </div>
         </form>
       </dialog>
-    <!-- Guest users can see the Assistant entry point, but the client and API both require a verified account. -->
+
+      <dialog class="password-dialog delete-account-dialog" id="deleteAccountDialog" aria-labelledby="deleteAccountTitle">
+        <div class="password-auth-loading" id="delete-account-loading" role="status" aria-live="polite" hidden>
+          <span class="auth-loading-spinner" aria-hidden="true"></span>
+          <strong>Deleting your account...</strong>
+          <span class="auth-loading-detail">Please keep this window open while your account and learning data are securely removed.</span>
+        </div>
+        <form id="deleteAccountForm">
+          <h2 id="deleteAccountTitle">Delete Account</h2>
+          <p class="delete-account-warning">This permanently deletes your BitSecure sign-in account, learning progress, achievements, quiz history, bookmarks, and league membership. This action cannot be undone.</p>
+          <label id="deleteAccountPassword" for="deleteAccountPasswordInput">Current Password
+            <input id="deleteAccountPasswordInput" type="password" autocomplete="current-password" />
+          </label>
+          <label for="deleteAccountConfirmation">Type DELETE to confirm
+            <input id="deleteAccountConfirmation" type="text" autocomplete="off" spellcheck="false" required />
+          </label>
+          <p class="password-message" id="deleteAccountMessage" role="status" aria-live="polite"></p>
+          <div class="password-actions">
+            <button class="btn ghost" id="cancelDeleteAccount" type="button">Cancel</button>
+            <button class="btn danger" id="deleteAccountSubmit" type="submit">Permanently Delete Account</button>
+          </div>
+        </form>
+      </dialog>
+\n    <!-- Guest users can see the Assistant entry point, but the client and API both require a verified account. -->
     <aside class="chatbot-widget" aria-label="BitSecure assistant">
       <section class="chatbot-panel" id="chatbotPanel" aria-label="Chat assistant" aria-live="polite" hidden>
         <header class="chatbot-panel-header">
