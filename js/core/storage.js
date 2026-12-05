@@ -141,6 +141,14 @@ function mergeProgress(localValue, cloudValue, localTime = 0, cloudTime = 0) {
     else if (b === undefined) stats[key] = a;
   }
 
+  const eventById = new Map();
+  for (const event of [...(cloud.notes.learningEvents || []), ...(local.notes.learningEvents || [])]) {
+    if (event && event.id) eventById.set(event.id, event);
+  }
+  const learningEvents = [...eventById.values()]
+    .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
+    .slice(0, 1200);
+
   return normaliseProgress({
     ...newer,
     visited: mergeTimestampMaps(local.visited, cloud.visited),
@@ -148,7 +156,7 @@ function mergeProgress(localValue, cloudValue, localTime = 0, cloudTime = 0) {
     ach: mergeTimestampMaps(local.ach, cloud.ach),
     runs,
     stats,
-    notes: { ...older.notes, ...newer.notes },
+    notes: { ...older.notes, ...newer.notes, learningEvents },
     tut: { ...older.tut, ...newer.tut },
     theme: newer.theme,
     last: newer.last || older.last || '',
