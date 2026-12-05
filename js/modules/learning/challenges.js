@@ -29,6 +29,7 @@ import { $, $$, esc } from '../../core/utils.js';
 import { bitStuff } from '../../simulations/framing.js';
 import { regMod } from '../registry.js';
 import { setStat, stat } from '../../app/progress.js';
+import { recordLearningEvent } from '../../core/learning-analytics.js';
 
 /**
  * Question bank: [topic, question, options, index of correct option, explanation, hint].
@@ -512,6 +513,7 @@ regMod({
       $('#qs', root).onclick = () => {
         if (!answered) {
           res.push({ tag: q[0], ok: false });
+          recordLearningEvent({ type: 'challenge', topicId: q[0], topicTitle: q[0], moduleId: 'challenges', correct: false, questionId: 'challenge::' + q[1] });
           i++;
           show();
         }
@@ -523,6 +525,7 @@ regMod({
         const k = +b.dataset.k,
           ok = k === q[3];
         res.push({ tag: q[0], ok });
+        recordLearningEvent({ type: 'challenge', topicId: q[0], topicTitle: q[0], moduleId: 'challenges', correct: ok, questionId: 'challenge::' + q[1] });
         if (ok) pts += hinted ? 1 : 2;
         $$('.opt', root).forEach((o, n) => {
           o.classList.toggle('right', n === q[3]);
