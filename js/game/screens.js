@@ -134,6 +134,6 @@ export function renderDaily() {
     next.textContent = 'Back to map ▸'; next.hidden = false; next.onclick = () => (location.hash = '#/');
   }, {
     onAnswer: item => recordLearningEvent({ type: 'quiz', moduleId: dailyModuleId, topicId: dailyModuleId, topicTitle: dailyModuleTitle, correct: item.correct, questionId: dailyModuleId + '::daily::' + item.question }),
-    onIncorrect: item => addMistake({ ...item, moduleId: 'daily', moduleTitle: 'Daily challenge' }),
+    onIncorrect: item => addMistake({ ...item, moduleId: dailyModuleId, moduleTitle: dailyModuleTitle }),
   });
 }
