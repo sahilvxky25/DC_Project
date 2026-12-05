@@ -12,7 +12,8 @@ import {
   doc,
   getDoc,
   serverTimestamp,
-  setDoc
+  setDoc,
+  runTransaction
 } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js';
 
 /** Legacy/guest localStorage key; kept for schema compatibility. */
@@ -20,6 +21,7 @@ export const STORE = 'dcl.v2';
 
 const CLOUD_SCHEMA_VERSION = 1;
 const CLOUD_DEBOUNCE_MS = 650;
+const MAX_LEARNING_EVENTS = 5000;
 const accountStore = uid => `${STORE}.user.${uid}`;
 const cloudDoc = uid => doc(db, 'users', uid, 'progress', 'overview');
 
@@ -147,7 +149,7 @@ function mergeProgress(localValue, cloudValue, localTime = 0, cloudTime = 0) {
   }
   const learningEvents = [...eventById.values()]
     .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
-    .slice(0, 1200);
+    .slice(0, MAX_LEARNING_EVENTS);
 
   return normaliseProgress({
     ...newer,
@@ -287,12 +289,31 @@ export async function flushProgressSync() {
 
   const write = async () => {
     if (activeUid !== uid || activationToken !== token || !cloudReady) return false;
-    await setDoc(cloudDoc(uid), {
-      schemaVersion: CLOUD_SCHEMA_VERSION,
-      clientUpdatedAt,
-      updatedAt: serverTimestamp(),
-      progress,
+    // Merge against the latest cloud snapshot inside a Firestore transaction. This prevents
+    // a device with an older cached snapshot from replacing events uploaded by another device.
+    const ref = cloudDoc(uid);
+    let mergedProgress = progress;
+    let mergedClientTime = clientUpdatedAt;
+    await runTransaction(db, async transaction => {
+      const latest = await transaction.get(ref);
+      const cloudData = latest.exists() ? latest.data() : null;
+      const cloudProgress = cloudData?.progress
+        ? normaliseProgress(cloudData.progress)
+        : fresh();
+      const cloudTime = Number(cloudData?.clientUpdatedAt) || 0;
+      mergedProgress = mergeProgress(progress, cloudProgress, clientUpdatedAt, cloudTime);
+      mergedClientTime = Math.max(clientUpdatedAt, cloudTime);
+      transaction.set(ref, {
+        schemaVersion: CLOUD_SCHEMA_VERSION,
+        clientUpdatedAt: mergedClientTime,
+        updatedAt: serverTimestamp(),
+        progress: mergedProgress,
+      });
     });
+    if (activeUid === uid && activationToken === token) {
+      P = mergedProgress;
+      persistLocal(P, uid, mergedClientTime);
+    }
     return true;
   };
 
