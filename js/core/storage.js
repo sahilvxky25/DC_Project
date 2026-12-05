@@ -12,7 +12,6 @@ import {
   doc,
   getDoc,
   serverTimestamp,
-  setDoc,
   runTransaction
 } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js';
 
