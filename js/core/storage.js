@@ -310,8 +310,13 @@ export async function flushProgressSync() {
       });
     });
     if (activeUid === uid && activationToken === token) {
-      P = mergedProgress;
-      persistLocal(P, uid, mergedClientTime);
+      const inMemoryEventIds = new Set((P.notes?.learningEvents || []).map(event => event?.id).filter(Boolean));
+      const committedEventIds = new Set((mergedProgress.notes?.learningEvents || []).map(event => event?.id).filter(Boolean));
+      // Preserve events recorded while the transaction was in flight, then queue another flush.
+      P = mergeProgress(P, mergedProgress, Date.now(), mergedClientTime);
+      persistLocal(P, uid, Math.max(Date.now(), mergedClientTime));
+      const hasUncommittedEvents = [...inMemoryEventIds].some(id => !committedEventIds.has(id));
+      if (hasUncommittedEvents) scheduleCloudSync();
     }
     return true;
   };
