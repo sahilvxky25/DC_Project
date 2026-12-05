@@ -46,11 +46,13 @@
 .topbar-info-links a { color: var(--muted); text-decoration: none; font-size: .82rem; font-weight: 600; padding: .42rem .58rem; border-radius: 9px; white-space: nowrap; }
 .topbar-info-links a:hover, .topbar-info-links a:focus-visible { color: var(--text); background: var(--surface); outline-offset: 2px; }
 @media (max-width: 760px) {
-  .topbar-info-links { gap: .15rem; }
+  .topbar { flex-wrap: wrap; }
+  .topbar-info-links { order: 5; flex: 1 1 100%; min-width: 0; max-width: 100%; gap: .25rem; flex-wrap: wrap; overflow: visible; }
   .topbar-info-links a { font-size: .74rem; padding: .35rem .4rem; }
 }
 @media (max-width: 520px) {
   .topbar-info-links { order: 5; width: 100%; justify-content: flex-start; }
+  .topbar-info-links a { white-space: normal; }
 }
 
 
