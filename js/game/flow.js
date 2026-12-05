@@ -12,6 +12,7 @@ import { levelFor, medalFor, quizBadges, quizXp } from './rules.js';
 import { MEDALS, addXp, checkMeta, grant, setMedal, visitXp, xp, BADGES, updatePill } from './store.js';
 import { boom, gl } from './ui.js';
 import { addMistake } from '../core/mistakes.js';
+import { recordLearningEvent } from '../core/learning-analytics.js';
 
 const pos = (i, n) => 8 + (i * 84) / (n - 1);
 const shuffle = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(x => x[1]);
@@ -31,7 +32,8 @@ export function runQuiz(stage, qs, labels, onDone, options = {}) {
     stage.querySelectorAll('.gopt').forEach(b => b.addEventListener('click', () => {
       const ok = b.textContent === it.a;
       if (ok) right++;
-      else if (typeof options.onIncorrect === 'function') options.onIncorrect({ question: it.q, selectedAnswer: b.textContent, correctAnswer: it.a, options: it.o.slice() });
+      if (typeof options.onAnswer === 'function') options.onAnswer({ question: it.q, selectedAnswer: b.textContent, correctAnswer: it.a, options: it.o.slice(), correct: ok, index: i });
+      if (!ok && typeof options.onIncorrect === 'function') options.onIncorrect({ question: it.q, selectedAnswer: b.textContent, correctAnswer: it.a, options: it.o.slice() });
       stage.querySelectorAll('.gopt').forEach(x => {
         x.disabled = true;
         if (x.textContent === it.a) x.classList.add('good');
@@ -154,7 +156,7 @@ export function renderFlow(mod, root, freePlay) {
         <section class="quick-revision" aria-labelledby="quickRevisionTitle">
           <div class="quick-revision-head">
             <div><span class="quick-revision-kicker">REVISION NOTES</span><h3 id="quickRevisionTitle">Quick Revision</h3>
-              <p>Short notes for a quick recap.</p></div>
+              <p>Short notes for a quick recap.</p><button class="btn ghost sm quick-revision-mark" type="button">Mark as revised</button></div>
             <button class="btn ghost sm quick-revision-copy" type="button">Copy short notes</button>
           </div>
           <ol>${revisionItems.map(item => `<li>${esc(item)}</li>`).join('')}</ol>
@@ -162,6 +164,12 @@ export function renderFlow(mod, root, freePlay) {
         </section>`);
       const revisionPanel = stage.querySelector('.quick-revision');
       const copyButton = revisionPanel.querySelector('.quick-revision-copy');
+      const revisionButton = revisionPanel.querySelector('.quick-revision-mark');
+      revisionButton.addEventListener('click', () => {
+        recordLearningEvent({ type: 'revision', moduleId: mod.id, topicId: mod.id, topicTitle: mod.title });
+        revisionButton.textContent = '✓ Revision recorded';
+        revisionButton.disabled = true;
+      });
       const status = revisionPanel.querySelector('.quick-revision-status');
       copyButton.addEventListener('click', async () => {
         const notes = [`Quick Revision — ${mod.title}`, ...revisionItems.map((item, i) => `${i + 1}. ${item}`)].join('\\n');
@@ -191,7 +199,10 @@ export function renderFlow(mod, root, freePlay) {
   }
   function quiz() {
     stage.className = 'gstage';
-    runQuiz(stage, meta.q, LEVEL_LABELS, (r, secs) => { res = applyResult(mod.id, r, meta.q.length, secs); res.right = r; if (res.m > 0) boom(); go('reward'); }, { onIncorrect: item => addMistake({ ...item, moduleId: mod.id, moduleTitle: mod.title }) });
+    runQuiz(stage, meta.q, LEVEL_LABELS, (r, secs) => { res = applyResult(mod.id, r, meta.q.length, secs); res.right = r; if (res.m > 0) boom(); go('reward'); }, {
+      onAnswer: item => recordLearningEvent({ type: 'quiz', moduleId: mod.id, topicId: mod.id, topicTitle: mod.title, correct: item.correct, questionId: mod.id + '::' + item.question }),
+      onIncorrect: item => addMistake({ ...item, moduleId: mod.id, moduleTitle: mod.title }),
+    });
   }
   function reward() {
     stage.className = 'gstage';
