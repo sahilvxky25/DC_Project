@@ -9,6 +9,7 @@ import { BADGES, MEDALS, addXp, hasBadge, isDone, medal, quizIds, streak, xp, ch
 import { LEVEL_LABELS, runQuiz } from './flow.js';
 import { boom } from './ui.js';
 import { addMistake } from '../core/mistakes.js';
+import { recordLearningEvent } from '../core/learning-analytics.js';
 import { learningPathDashboardHTML } from '../app/learning-path.js';
 
 // Pick a different fact from the one most recently shown in this app session.
@@ -60,6 +61,7 @@ export function renderHome() {
     ${learningPathDashboardHTML()}
     <a class="osi-home-card" href="#/m/osi-journey"><span class="osi-home-icon">🌐</span><span><b>Interactive OSI Layer Journey</b><small>Follow a message through all 7 layers, from sender to receiver</small></span><strong>Start journey →</strong></a>
     <a class="mistake-home-card" href="#/mistakes"><span class="mistake-home-icon">📓</span><span><b>Mistake Notebook</b><small>Review incorrect quiz answers and practise weak topics</small></span><strong>Review mistakes →</strong></a>
+    <a class="mistake-home-card" href="#/insights"><span class="mistake-home-icon">📊</span><span><b>My Learning Insights</b><small>Find topics that need more practice and track your learning patterns</small></span><strong>View insights →</strong></a>
     <h3 class="gh">Zones</h3>
     <div class="ggrid">${ZONES.map(z => {
       const ids = zoneMods(z.id).filter(i => META[i].q), n = ids.filter(isDone).length;
@@ -113,6 +115,8 @@ export function renderProfile() {
 export function renderDaily() {
   const all = Object.keys(META).filter(i => META[i].q && byId(i)).flatMap(i => META[i].q), day = dayNum();
   const q = all[dailyIndex(day, all.length)];
+  const dailyModuleId = Object.keys(META).find(id => META[id].q?.includes(q)) || 'daily';
+  const dailyModuleTitle = byId(dailyModuleId)?.title || 'Daily challenge';
   $('#dash').innerHTML = `<div class="ghome"><a class="gback" href="#/">‹ Map</a><h2 class="gh">⭐ Daily challenge</h2>
     <div class="gstage" id="gstage"></div><div class="gbar"><button class="btn big" id="gnext" type="button" hidden></button></div></div>`;
   const stage = $('#gstage'), next = $('#gnext');
@@ -128,5 +132,8 @@ export function renderDaily() {
     if (right) boom();
     stage.innerHTML = `<div class="greward"><div class="gmedal">${right ? '🌟' : '💪'}</div><h3>+${right ? 50 : 5} XP</h3><p>${right ? 'Correct! See you tomorrow.' : 'Good try. Every question teaches something.'}</p></div>`;
     next.textContent = 'Back to map ▸'; next.hidden = false; next.onclick = () => (location.hash = '#/');
-  }, { onIncorrect: item => addMistake({ ...item, moduleId: 'daily', moduleTitle: 'Daily challenge' }) });
+  }, {
+    onAnswer: item => recordLearningEvent({ type: 'quiz', moduleId: dailyModuleId, topicId: dailyModuleId, topicTitle: dailyModuleTitle, correct: item.correct, questionId: dailyModuleId + '::daily::' + item.question }),
+    onIncorrect: item => addMistake({ ...item, moduleId: 'daily', moduleTitle: 'Daily challenge' }),
+  });
 }
