@@ -1,6 +1,6 @@
 import { P, save } from './storage.js';
 
-const MAX_EVENTS = 1200;
+const MAX_EVENTS = 5000;
 const events = () => Array.isArray(P.notes?.learningEvents) ? P.notes.learningEvents : [];
 
 export const normaliseTopicId = value => String(value || 'general')
