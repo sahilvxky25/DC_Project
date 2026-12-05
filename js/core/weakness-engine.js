@@ -47,7 +47,7 @@ export function analyseWeaknesses(now = Date.now()) {
     const practical = bucket.practical;
     const quizAccuracy = quiz.length ? quiz.filter(x => x.correct).length / quiz.length * 100 : null;
     const challengeAccuracy = challenge.length ? challenge.filter(x => x.correct).length / challenge.length * 100 : null;
-    const practicalScores = practical.filter(x => Number.isFinite(Number(x.score)));
+    
     const practicalSuccess = practical.length
       ? practical.filter(x => x.completed && (x.score === undefined || Number(x.score) >= 70)).length / practical.length * 100
       : null;
@@ -60,8 +60,9 @@ export function analyseWeaknesses(now = Date.now()) {
     const lastRevision = bucket.revisions.reduce((latest, event) => Math.max(latest, Number(event.timestamp) || 0), 0);
     const daysSinceRevision = lastRevision ? Math.floor((now - lastRevision) / DAY) : null;
     const revisionDue = lastRevision ? Math.min(100, Math.max(0, daysSinceRevision - 3) * 12.5) : (lastActivity ? 60 : 0);
-    const weakness = performance === null ? null : Math.round((100 - performance) * 0.85 + revisionDue * 0.15);
     const count = quiz.length + challenge.length + practical.length;
+    // Avoid strong conclusions from one or two answers; show the evidence first.
+    const weakness = performance === null || count < 3 ? null : Math.round((100 - performance) * 0.85 + revisionDue * 0.15);
     const confidence = count >= 10 ? 'High' : count >= 4 ? 'Medium' : count ? 'Low' : 'Insufficient data';
     const module = DC.mods.find(m => m.id === bucket.topicId || m.id === bucket.topicId.replace(/-and-/g, '-'));
     return {
