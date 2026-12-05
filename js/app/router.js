@@ -47,6 +47,7 @@ import { renderSupportPage } from './support.js';
 import { renderTableOfContents } from './table-of-contents.js';
 import { renderLearningPath } from './learning-path.js';
 import { renderMistakeNotebook } from './mistake-notebook.js';
+import { renderWeaknessAnalysis } from './weakness-analysis.js';
 
 /**
  * DOM ids of the four core-lab screens, indexed by the number in #/lab/<n>.
@@ -164,6 +165,12 @@ export function route() {
     crumbs(['Learning', 'Mistake Notebook']);
     document.title = 'Mistake Notebook · BitSecure';
     cleanup = renderMistakeNotebook($('#info-page'));
+  } else if (kind === 'insights') {
+    currentKey = 'insights';
+    setStage('info-page');
+    crumbs(['Learning', 'My Learning Insights']);
+    document.title = 'My Learning Insights · BitSecure';
+    cleanup = renderWeaknessAnalysis($('#info-page'));
   } else if (kind === 'learning-path') {
     currentKey = 'learning-path';
     setStage('info-page');
