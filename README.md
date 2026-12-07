@@ -272,3 +272,11 @@ The Support Us page supports two contribution routes:
 - **Razorpay Checkout:** secure hosted checkout creates an order through the Cloudflare Worker. The Worker verifies the checkout signature, confirms the payment amount and captured status with Razorpay, and records the verified contribution in Firestore.
 
 See [Payment setup and deployment](docs/PAYMENTS_SETUP.md) before enabling online payments. Test Mode, webhook configuration, Firestore rules, service-account secrets, administrator UID configuration and privacy review are required before switching to Live Mode. Direct UPI contributions are not included in Razorpay totals.
+
+## Sponsor BitSecure on GitHub
+
+If you find BitSecure useful for learning or teaching Data Communications and Computer Networks, you can support its continued development through the repository's **Sponsor** button. Contributions are handled securely by Razorpay:
+
+[**Support BitSecure via Razorpay**](https://razorpay.me/@bitsecure)
+
+Contributions are voluntary and help support ongoing improvements to the project.
