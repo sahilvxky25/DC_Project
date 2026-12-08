@@ -78,3 +78,9 @@
 
 
 .profile-menu-item[hidden], .profile-access-note[hidden] { display: none !important; }
+
+
+.profile-summary .profile-username {
+  color: var(--accent);
+  font: 600 .82rem var(--mono);
+}
