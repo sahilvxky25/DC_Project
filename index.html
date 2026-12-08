@@ -79,7 +79,12 @@
         <form class="login-form" id="login-form" novalidate>
           <div class="login-field" id="name-field" hidden>
             <label for="login-name">Full name</label>
-            <input id="login-name" name="name" type="text" autocomplete="name" placeholder="Your name" />
+            <input id="login-name" name="name" type="text" autocomplete="name" placeholder="Your full name" maxlength="60" />
+          </div>
+          <div class="login-field" id="username-field" hidden>
+            <label for="login-username">Username</label>
+            <input id="login-username" name="username" type="text" autocomplete="username" placeholder="e.g. sahil_patra" minlength="3" maxlength="20" pattern="[A-Za-z0-9_]{3,20}" autocapitalize="none" spellcheck="false" />
+            <small class="profile-edit-help">Your unique BitSecure ID. 3–20 letters, numbers or underscores; not case-sensitive.</small>
           </div>
           <div class="login-field">
             <label for="login-email">Email address</label>
@@ -167,13 +172,14 @@
             <div class="profile-dropdown" id="profileDropdown" hidden>
               <div class="profile-summary">
                 <strong id="profileName">Guest Mode</strong>
+                <span id="profileUsername" class="profile-username"></span>
                 <span id="profileEmail">Progress is saved on this device.</span>
               </div>
               <p class="profile-access-note" id="profileAccessNote">Create a free account to unlock AI chat and sync your learning progress across devices.</p>
               <button class="profile-menu-item" id="profileSignInBtn" type="button">Sign In</button>
               <button class="profile-menu-item" id="profileSignUpBtn" type="button">Create Account</button>
               <button class="profile-menu-item" id="profileSyncBtn" type="button">Sync with Cloud</button>
-              <button class="profile-menu-item" id="editUsernameBtn" type="button">Edit Username</button>
+              <button class="profile-menu-item" id="editUsernameBtn" type="button">Edit Profile</button>
               <button class="profile-menu-item" id="changePasswordBtn" type="button">Change Password</button>
               <button class="profile-menu-item danger" id="deleteAccountBtn" type="button" hidden>Delete Account</button>
               <button class="profile-menu-item danger" id="logoutBtn" type="button">Log out</button>
@@ -441,15 +447,18 @@
       </dialog>
       <dialog class="password-dialog profile-edit-dialog" id="editUsernameDialog" aria-labelledby="editUsernameDialogTitle">
         <form id="editUsernameForm">
-          <h2 id="editUsernameDialogTitle">Edit Username</h2>
-          <p class="profile-edit-help">This name appears on your BitSecure profile and weekly leaderboard. It does not change your email address or sign-in details.</p>
-          <label for="editUsernameInput">New Username
-            <input id="editUsernameInput" type="text" autocomplete="name" minlength="2" maxlength="32" required />
+          <h2 id="editUsernameDialogTitle">Edit Profile</h2>
+          <p class="profile-edit-help">Your full name is shown on your profile. Your unique username identifies you across BitSecure and weekly leaderboards.</p>
+          <label for="editFullNameInput">Full Name
+            <input id="editFullNameInput" type="text" autocomplete="name" minlength="2" maxlength="60" required />
+          </label>
+          <label for="editUsernameInput">Unique Username
+            <input id="editUsernameInput" type="text" autocomplete="username" minlength="3" maxlength="20" pattern="[A-Za-z0-9_]{3,20}" autocapitalize="none" spellcheck="false" required />
           </label>
           <p class="password-message" id="usernameChangeMessage" role="status" aria-live="polite"></p>
           <div class="password-actions">
             <button class="btn ghost" id="cancelUsernameChange" type="button">Cancel</button>
-            <button class="btn" id="usernameChangeSubmit" type="submit">Save Username</button>
+            <button class="btn" id="usernameChangeSubmit" type="submit">Save Profile</button>
           </div>
         </form>
       </dialog>
