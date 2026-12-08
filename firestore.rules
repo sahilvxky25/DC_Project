@@ -42,10 +42,12 @@ service cloud.firestore {
       allow create: if request.auth != null
         && username.matches('^[a-z0-9_]{3,20}$')
         && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
       allow update: if request.auth != null
         && resource.data.uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
       allow delete: if request.auth != null
         && resource.data.uid == request.auth.uid
