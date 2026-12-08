@@ -374,7 +374,7 @@ loginForm.addEventListener('submit', async event => {
 
   const email = emailInput.value.trim().toLowerCase();
   const password = passwordInput.value;
-  const name = nameInput.value.trim();
+  const name = nameInput.value.trim().replace(/\s+/gu, ' ');
   const username = usernameInput.value.trim();
 
   if (!validEmail(email)) {
@@ -386,6 +386,11 @@ loginForm.addEventListener('submit', async event => {
     setMessage(authMode === 'signup'
       ? 'Enter your full name, username and password.'
       : 'Enter your password.');
+    return;
+  }
+  if (authMode === 'signup' && (name.length < 2 || name.length > 60)) {
+    setMessage('Enter a full name between 2 and 60 characters.');
+    nameInput.focus();
     return;
   }
   if (authMode === 'signup') {
@@ -691,7 +696,7 @@ editUsernameForm.addEventListener('submit', async event => {
   }
 
   const newUsername = editUsernameInput.value.trim();
-  const newFullName = editFullNameInput.value.trim();
+  const newFullName = editFullNameInput.value.trim().replace(/\s+/gu, ' ');
   const usernameValidation = validateUsername(newUsername);
   if (!usernameValidation.valid) {
     setUsernameMessage(usernameValidation.message);
