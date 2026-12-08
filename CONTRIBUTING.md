@@ -1,6 +1,6 @@
 # Contributing to BitSecure
 
-Please read our [Code of Conduct](CODE_OF_CONDUCT.md) before participating. By taking part in this project, you agree to uphold a respectful, inclusive, and collaborative community.
+Please read our [Code of Conduct](CODE_OF_CONDUCT.md) before participating. By taking part in this project, you agree to uphold a respectful, inclusive community.
 
 Thank you for your interest in improving BitSecure! Contributions that improve the learning experience, correctness of networking concepts, accessibility, documentation, and reliability are welcome.
 
@@ -56,10 +56,15 @@ Keep commits focused and write clear commit messages that explain the change.
 
 ## Testing your changes
 
-Run the automated rules tests when applicable:
+The repository's GitHub Actions CI runs JavaScript syntax checks and every Node.js test file in `tests/` on pushes and pull requests targeting `main`. Node.js is used on the GitHub-hosted CI runner only; it is not a runtime or build dependency of the deployed browser application.
+
+To run the same automated checks locally with Node.js 22 or newer:
 
 ```bash
-node --test tests/rules.test.mjs
+find js -type f -name '*.js' -print0 | while IFS= read -r -d '' file; do
+  node --check "$file" || exit 1
+done
+node --test tests/*.test.mjs
 ```
 
 Then run the application locally and test the affected feature. At minimum:
@@ -73,6 +78,15 @@ Then run the application locally and test the affected feature. At minimum:
 - Update documentation when setup steps, limitations, or user-facing behaviour change.
 
 If a test cannot be run, mention that clearly in your pull request rather than claiming it passed.
+
+### Automated repository workflows
+
+- **BitSecure CI** checks JavaScript syntax, runs `tests/*.test.mjs`, and verifies the static application entry points.
+- **Security Scan** runs Gitleaks against repository history on pushes, pull requests, and a weekly schedule.
+- **Deployment Readiness** verifies the static files in the exact commit that passed CI on `main`. Vercel's existing Git integration remains responsible for deploying the site; this workflow does not create a second deployment.
+- **Scheduled Maintenance** checks Markdown links weekly and on documentation pull requests.
+
+Workflow definitions live in `.github/workflows/`. Keep permissions read-only unless a workflow has a documented need for additional access. Do not add production deployment credentials to CI unless a future deployment design explicitly requires them.
 
 ## Pull requests
 
