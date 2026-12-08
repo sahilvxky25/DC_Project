@@ -290,7 +290,7 @@ function friendlyError(error) {
     'auth/unauthorized-domain': 'This website domain is not authorized in Firebase. Add it under Authentication settings → Authorized domains.',
     'auth/invalid-api-key': 'Firebase configuration is invalid. Check the web app configuration.'
   };
-  return messages[error?.code] || 'Authentication failed. Please try again.';
+  return messages[error?.code] || error?.message || 'Authentication failed. Please try again.';
 }
 
 const googleProvider = new GoogleAuthProvider();
@@ -411,13 +411,14 @@ loginForm.addEventListener('submit', async event => {
       try {
         await updateProfile(credential.user, { displayName: name });
         currentUserProfile = await claimUsername(credential.user, username, name);
-        await sendEmailVerification(credential.user);
       } catch (signupError) {
         // Do not leave an unusable Auth account behind if username reservation fails.
         await deleteUser(credential.user).catch(() => {});
         currentUserProfile = null;
         throw signupError;
       }
+      // Keep the claimed username if email delivery fails so the user can retry verification.
+      await sendEmailVerification(credential.user);
       await signOut(auth);
 
       showVerificationNotice(email);
