@@ -71,7 +71,7 @@ export async function renderLeague() {
       }).join('')}</div>
       <h3 class="gh">Your batch · ${state.memberCount} of ${LEAGUE_SIZE} learners</h3>
       <div class="gcard static league-board"><ol>${state.leaderboard.map(member => `<li class="${member.uid === state.uid ? 'is-you' : ''}">
-        <span class="league-rank">#${member.rank}</span><b>${esc(member.name || 'Learner')}${member.uid === state.uid ? ' (You)' : ''}</b><span>${Number(member.weeklyXp) || 0} XP</span>
+        <span class="league-rank">#${member.rank}</span><b>@${esc(member.username || member.name || 'learner')}${member.uid === state.uid ? ' (You)' : ''}</b><span>${Number(member.weeklyXp) || 0} XP</span>
       </li>`).join('')}</ol></div>
       <p class="gfoot">Each batch has up to 20 learners. Your weekly league score is separate from lifetime XP.</p>
       <div class="gactions"><a class="btn" href="#/daily">Take daily quiz</a><a class="btn ghost" href="#/profile">View profile decorations</a></div>
