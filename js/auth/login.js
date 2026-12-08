@@ -1,5 +1,6 @@
 /* Real email/password authentication through Firebase Auth. */
 import { auth } from './firebase-client.js';
+import { claimUsername, getUserProfile, validateUsername } from './username-service.js';
 import { RAZORPAY_API_BASE_URL } from '../app/support-config.js';
 import { activateGuestProgress, activateProgressForUser, deactivateProgressUser, flushProgressSync } from '../core/storage.js';
 import {
@@ -8,6 +9,7 @@ import {
   GoogleAuthProvider,
   getRedirectResult,
   createUserWithEmailAndPassword,
+  deleteUser,
   EmailAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
@@ -34,6 +36,7 @@ const profileMenu = document.getElementById('profileMenu');
 const profileBtn = document.getElementById('profileBtn');
 const profileDropdown = document.getElementById('profileDropdown');
 const profileName = document.getElementById('profileName');
+const profileUsername = document.getElementById('profileUsername');
 const profileEmail = document.getElementById('profileEmail');
 const profileAvatar = document.getElementById('profileAvatar');
 const profileTriggerLabel = document.getElementById('profileTriggerLabel');
@@ -57,6 +60,7 @@ const editUsernameBtn = document.getElementById('editUsernameBtn');
 const editUsernameDialog = document.getElementById('editUsernameDialog');
 const editUsernameForm = document.getElementById('editUsernameForm');
 const editUsernameInput = document.getElementById('editUsernameInput');
+const editFullNameInput = document.getElementById('editFullNameInput');
 const usernameChangeMessage = document.getElementById('usernameChangeMessage');
 const usernameChangeSubmit = document.getElementById('usernameChangeSubmit');
 const cancelUsernameChange = document.getElementById('cancelUsernameChange');
@@ -72,6 +76,8 @@ const signInTab = document.getElementById('signin-tab');
 const signUpTab = document.getElementById('signup-tab');
 const nameField = document.getElementById('name-field');
 const nameInput = document.getElementById('login-name');
+const usernameField = document.getElementById('username-field');
+const usernameInput = document.getElementById('login-username');
 const intro = document.getElementById('login-intro');
 const submitBtn = document.getElementById('login-submit');
 const googleSignInBtn = document.getElementById('google-signin-btn');
@@ -108,6 +114,8 @@ function hideAppAuthLoading() {
 
 let authMode = 'signin';
 let authScreenRequested = false;
+let currentUserProfile = null;
+let usernameSetupRequired = false;
 
 const authLoading = document.getElementById('auth-loading');
 const authLoadingTitle = document.getElementById('auth-loading-title');
@@ -151,8 +159,9 @@ function openProfileMenu({ focus = 'none' } = {}) {
 }
 
 function renderProfile(user) {
-  const name = user.displayName?.trim() || user.email?.split('@')[0] || 'User';
+  const name = currentUserProfile?.fullName || user.displayName?.trim() || user.email?.split('@')[0] || 'User';
   profileName.textContent = name;
+  profileUsername.textContent = currentUserProfile?.usernameLower ? `@${currentUserProfile.usernameLower}` : 'Username setup required';
   profileEmail.textContent = user.email || '';
   profileAvatar.textContent = name.charAt(0).toUpperCase();
   profileTriggerLabel.textContent = 'User Profile';
@@ -169,6 +178,7 @@ function renderProfile(user) {
 
 function renderGuestProfile() {
   profileName.textContent = 'Guest Mode';
+  profileUsername.textContent = '';
   profileEmail.textContent = 'Progress is saved on this device.';
   profileAvatar.textContent = 'G';
   profileTriggerLabel.textContent = 'Guest Mode';
@@ -229,6 +239,8 @@ function setMode(mode) {
   signUpTab.tabIndex = signingUp ? 0 : -1;
   nameField.hidden = !signingUp;
   nameInput.required = signingUp;
+  usernameField.hidden = !signingUp;
+  usernameInput.required = signingUp;
   passwordInput.autocomplete = signingUp ? 'new-password' : 'current-password';
   passwordInput.placeholder = signingUp ? 'At least 8 characters' : 'Your password';
   forgotPasswordLink.hidden = signingUp;
@@ -363,17 +375,26 @@ loginForm.addEventListener('submit', async event => {
   const email = emailInput.value.trim().toLowerCase();
   const password = passwordInput.value;
   const name = nameInput.value.trim();
+  const username = usernameInput.value.trim();
 
   if (!validEmail(email)) {
     setMessage('Enter a valid email address.');
     emailInput.focus();
     return;
   }
-  if (!password || (authMode === 'signup' && !name)) {
+  if (!password || (authMode === 'signup' && (!name || !username))) {
     setMessage(authMode === 'signup'
-      ? 'Enter your name and password.'
+      ? 'Enter your full name, username and password.'
       : 'Enter your password.');
     return;
+  }
+  if (authMode === 'signup') {
+    const usernameValidation = validateUsername(username);
+    if (!usernameValidation.valid) {
+      setMessage(usernameValidation.message);
+      usernameInput.focus();
+      return;
+    }
   }
   if (password.length < 8) {
     setMessage('Use a password with at least 8 characters.');
@@ -387,8 +408,16 @@ loginForm.addEventListener('submit', async event => {
   try {
     if (authMode === 'signup') {
       const credential = await createUserWithEmailAndPassword(auth, email, password);
-      await updateProfile(credential.user, { displayName: name });
-      await sendEmailVerification(credential.user);
+      try {
+        await updateProfile(credential.user, { displayName: name });
+        currentUserProfile = await claimUsername(credential.user, username, name);
+        await sendEmailVerification(credential.user);
+      } catch (signupError) {
+        // Do not leave an unusable Auth account behind if username reservation fails.
+        await deleteUser(credential.user).catch(() => {});
+        currentUserProfile = null;
+        throw signupError;
+      }
       await signOut(auth);
 
       showVerificationNotice(email);
@@ -537,20 +566,35 @@ document.querySelectorAll('.password-visibility-btn[data-password-target]').forE
   });
 });
 
-editUsernameBtn.addEventListener('click', () => {
+function openProfileEditor({ required = false } = {}) {
   const user = auth.currentUser;
   if (!user) return;
-
-  closeProfileMenu();
+  usernameSetupRequired = required;
   editUsernameForm.reset();
-  editUsernameInput.value = user.displayName?.trim() || user.email?.split('@')[0] || '';
-  usernameChangeMessage.textContent = '';
+  editFullNameInput.value = currentUserProfile?.fullName || user.displayName?.trim() || '';
+  editUsernameInput.value = currentUserProfile?.usernameLower || '';
+  document.getElementById('editUsernameDialogTitle').textContent = required ? 'Choose your BitSecure username' : 'Edit Profile';
+  cancelUsernameChange.hidden = required;
+  usernameChangeSubmit.textContent = required ? 'Save Username' : 'Save Profile';
+  usernameChangeMessage.textContent = required
+    ? 'Choose a unique username to finish setting up your account.'
+    : '';
   usernameChangeMessage.classList.remove('is-success');
-  editUsernameDialog.showModal();
+  if (!editUsernameDialog.open) editUsernameDialog.showModal();
   editUsernameInput.focus();
+}
+
+editUsernameBtn.addEventListener('click', () => {
+  closeProfileMenu();
+  openProfileEditor();
+});
+
+editUsernameDialog.addEventListener('cancel', event => {
+  if (usernameSetupRequired) event.preventDefault();
 });
 
 cancelUsernameChange.addEventListener('click', () => {
+  if (usernameSetupRequired) return;
   editUsernameDialog.close();
   editUsernameForm.reset();
   usernameChangeMessage.textContent = '';
@@ -645,37 +689,56 @@ editUsernameForm.addEventListener('submit', async event => {
     return;
   }
 
-  const newUsername = editUsernameInput.value.trim().replace(/\s+/gu, ' ');
-  const usernameLength = Array.from(newUsername).length;
-  if (usernameLength < 2 || usernameLength > 32) {
-    setUsernameMessage('Enter a username between 2 and 32 characters.');
+  const newUsername = editUsernameInput.value.trim();
+  const newFullName = editFullNameInput.value.trim();
+  const usernameValidation = validateUsername(newUsername);
+  if (!usernameValidation.valid) {
+    setUsernameMessage(usernameValidation.message);
     editUsernameInput.focus();
     return;
   }
+  if (newFullName.length < 2 || newFullName.length > 60) {
+    setUsernameMessage('Enter a full name between 2 and 60 characters.');
+    editFullNameInput.focus();
+    return;
+  }
 
-  if (newUsername === (user.displayName || '').trim()) {
-    setUsernameMessage('That is already your current username.', true);
+  if (usernameValidation.username === currentUserProfile?.usernameLower &&
+      newFullName === (currentUserProfile?.fullName || user.displayName || '').trim()) {
+    setUsernameMessage('Your profile is already up to date.', true);
     return;
   }
 
   usernameChangeSubmit.disabled = true;
   editUsernameDialog.setAttribute('aria-busy', 'true');
-  setUsernameMessage('Saving your username...');
+  setUsernameMessage('Saving your profile and reserving your username...');
+  const previousDisplayName = user.displayName || '';
   try {
-    await updateProfile(user, { displayName: newUsername });
+    await updateProfile(user, { displayName: newFullName });
+    try {
+      currentUserProfile = await claimUsername(user, usernameValidation.username, newFullName);
+    } catch (claimError) {
+      await updateProfile(user, { displayName: previousDisplayName }).catch(() => {});
+      throw claimError;
+    }
     renderProfile(user);
 
-    // Keep the signed-in user's existing weekly leaderboard entry in sync as well.
-    // A league-sync failure must not undo a successfully saved Firebase Auth profile.
+    // Keep the existing weekly leaderboard identity in sync; profile saving does not
+    // depend on the optional leaderboard refresh succeeding.
     try {
       const { syncLeagueDisplayName } = await import('../game/league-service.js');
-      await syncLeagueDisplayName(newUsername, user.uid);
+      await syncLeagueDisplayName(newFullName, user.uid);
     } catch (error) {
-      console.warn('Username saved, but the weekly leaderboard name could not be refreshed:', error);
+      console.warn('Profile saved, but the weekly leaderboard identity could not be refreshed:', error);
     }
 
-    editUsernameInput.value = newUsername;
-    setUsernameMessage('Your username has been updated successfully.', true);
+    editUsernameInput.value = currentUserProfile.usernameLower;
+    editFullNameInput.value = newFullName;
+    setUsernameMessage('Your profile has been updated successfully.', true);
+    if (usernameSetupRequired) {
+      usernameSetupRequired = false;
+      editUsernameDialog.close();
+    }
   } catch (error) {
     const messages = {
       'auth/network-request-failed': 'Network error. Check your connection and try again.',
@@ -803,19 +866,22 @@ localStorage.removeItem('bitsecure.demo-accounts');
 
 onAuthStateChanged(auth, async user => {
   if (user?.emailVerified) {
+    currentUserProfile = null;
     // Keep the loader visible while the account's cloud/local progress is restored.
     showAuthLoading('Restoring your learning progress...');
     try {
       await activateProgressForUser(user.uid);
+      currentUserProfile = await getUserProfile(user.uid);
     } catch (error) {
       // A progress-sync issue should not leave authentication stuck behind a spinner.
-      console.warn('Unable to fully restore learning progress:', error);
+      console.warn('Unable to fully restore learning progress or profile:', error);
     }
 
     // Auth events can overlap while a slow Firestore request is in flight. Do not display stale
     // progress if the user signed out or changed accounts before this restore finished.
     if (auth.currentUser?.uid !== user.uid || !auth.currentUser?.emailVerified) return;
     showApp(user);
+    if (!currentUserProfile?.usernameLower) openProfileEditor({ required: true });
     return;
   }
 
