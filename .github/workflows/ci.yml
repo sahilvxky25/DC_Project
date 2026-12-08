@@ -1,0 +1,50 @@
+name: BitSecure CI
+
+on:
+  push:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Syntax and automated tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js for CI tests only
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' file; do
+            echo "Checking $file"
+            node --check "$file"
+          done < <(find js -type f -name '*.js' -print0)
+
+      - name: Run all Node.js test files
+        run: node --test tests/*.test.mjs
+
+      - name: Check static application entry points
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s index.html
+          test -d css
+          test -d js
+          grep -q 'js/app.js' index.html
