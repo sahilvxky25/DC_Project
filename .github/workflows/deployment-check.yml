@@ -1,0 +1,41 @@
+name: Deployment Readiness
+
+on:
+  workflow_run:
+    workflows:
+      - BitSecure CI
+    types:
+      - completed
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify-static-site:
+    name: Verify Vercel static-site inputs
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Verify static deployment structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s index.html
+          test -d css
+          test -d js
+          grep -q 'js/app.js' index.html
+          echo "Static Vercel deployment inputs are present."
+
+      - name: Explain deployment ownership
+        run: |
+          echo "This repository uses Vercel's Git integration for deployment."
+          echo "GitHub Actions validates the tested commit; it does not deploy a second copy."
