@@ -31,7 +31,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    match /users/{userId}/{document=**} {
+    match /users/{userId}/{collectionId}/{document=**} {
       allow read, write: if signedInAs(userId);
     }
 
