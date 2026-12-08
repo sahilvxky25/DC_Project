@@ -747,7 +747,7 @@ editUsernameForm.addEventListener('submit', async event => {
       'auth/invalid-user-token': 'Your session is no longer valid. Please sign in again.',
       'auth/user-not-found': 'Your account could not be found. Please sign in again.'
     };
-    setUsernameMessage(messages[error?.code] || 'Unable to update your username. Please try again.');
+    setUsernameMessage(messages[error?.code] || error?.message || 'Unable to update your profile. Please try again.');
   } finally {
     usernameChangeSubmit.disabled = false;
     editUsernameDialog.removeAttribute('aria-busy');
