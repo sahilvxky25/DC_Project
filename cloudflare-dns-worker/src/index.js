@@ -313,6 +313,15 @@ async function anonymizeContributions(env,uid,email) {
     }
   }
 }
+async function releaseUsernameReservation(env,uid) {
+  const profile=await firestoreRequest(env,"users/"+encodeURIComponent(uid));
+  const username=profile?.fields?.usernameLower?.stringValue||"";
+  if(!/^[a-z0-9_]{3,20}$/.test(username))return;
+  const reservation=await firestoreRequest(env,"usernames/"+encodeURIComponent(username));
+  if(reservation?.fields?.uid?.stringValue===uid) {
+    await firestoreDeleteDocument(env,"usernames/"+encodeURIComponent(username));
+  }
+}
 async function deleteFirebaseAccount(env,idToken) {
   if(!env.FIREBASE_WEB_API_KEY)throw new Error("Account deletion is not configured: add FIREBASE_WEB_API_KEY to Worker secrets.");
   const response=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete?key="+encodeURIComponent(env.FIREBASE_WEB_API_KEY),{
@@ -358,6 +367,7 @@ async function deleteAccount(request,env,headers) {
   try {
     await removeLeagueMemberships(env,identity.localId);
     await anonymizeContributions(env,identity.localId,identity.email||"");
+    await releaseUsernameReservation(env,identity.localId);
     await firestoreDeleteTree(env,"users/"+identity.localId);
     await deleteFirebaseAccount(env,idToken);
     return jsonResponse({deleted:true},200,headers);

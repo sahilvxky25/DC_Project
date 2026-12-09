@@ -12,13 +12,13 @@ import { LEAGUES, LEAGUE_SIZE, nextLeague, rankMembers, weekId } from './leagues
 import { dayNum, streakNext } from './rules.js';
 
 const profileRef = uid => doc(db, 'users', uid, 'league', 'profile');
+const identityRef = uid => doc(db, 'users', uid);
 const batchesRef = week => collection(db, 'leagueWeeks', week, 'batches');
 const batchRef = (week, id) => doc(db, 'leagueWeeks', week, 'batches', id);
 const membersRef = (week, id) => collection(db, 'leagueWeeks', week, 'batches', id, 'members');
 const memberRef = (week, id, uid) => doc(db, 'leagueWeeks', week, 'batches', id, 'members', uid);
 const progressRef = uid => doc(db, 'users', uid, 'progress', 'overview');
 const rewardEventRef = (uid, eventId) => doc(db, 'users', uid, 'rewardEvents', eventId);
-const safeName = user => (user.displayName || user.email?.split('@')[0] || 'Learner').slice(0, 32);
 
 function requireUser() {
   const user = auth.currentUser;
@@ -28,6 +28,11 @@ function requireUser() {
 
 export async function ensureLeagueMembership() {
   const user = requireUser();
+  const identitySnap = await getDoc(identityRef(user.uid));
+  const identity = identitySnap.exists() ? identitySnap.data() : {};
+  if (!identity.usernameLower) throw new Error('Choose a unique BitSecure username before joining the weekly competition.');
+  const fullName = String(identity.fullName || user.displayName || 'Learner').slice(0, 60);
+  const username = String(identity.usernameLower).toLowerCase();
   const currentWeek = weekId();
   const pRef = profileRef(user.uid);
   const newBatchRef = doc(batchesRef(currentWeek));
@@ -76,7 +81,7 @@ export async function ensureLeagueMembership() {
 
     if (!ownMemberSnap.exists()) {
       tx.set(ownMemberRef, {
-        name: safeName(user), weeklyXp: 0, joinedAt: Date.now(), eventIds: []
+        name: fullName, username, weeklyXp: 0, joinedAt: Date.now(), eventIds: []
       });
       tx.set(targetRef, {
         tier, memberCount: Number(target.memberCount) + 1, updatedAt: serverTimestamp()
@@ -88,6 +93,21 @@ export async function ensureLeagueMembership() {
     }, { merge: true });
   });
 
+  const currentProfileSnap = await getDoc(pRef);
+  if (currentProfileSnap.exists()) {
+    const currentProfile = currentProfileSnap.data();
+    if (currentProfile.weekId && currentProfile.batchId) {
+      const ownMemberRef = memberRef(currentProfile.weekId, currentProfile.batchId, user.uid);
+      const ownMemberSnap = await getDoc(ownMemberRef);
+      if (ownMemberSnap.exists()) {
+        await updateDoc(ownMemberRef, {
+          name: fullName,
+          username,
+          updatedAt: serverTimestamp()
+        });
+      }
+    }
+  }
   return getLeagueSnapshot();
 }
 
@@ -258,8 +278,11 @@ export async function syncLeagueDisplayName(displayName, expectedUid) {
   const user = requireUser();
   if (expectedUid && user.uid !== expectedUid) return false;
 
-  const name = String(displayName || '').trim().slice(0, 32);
+  const name = String(displayName || '').trim().slice(0, 60);
   if (!name) return false;
+  const identitySnap = await getDoc(identityRef(user.uid));
+  const identity = identitySnap.exists() ? identitySnap.data() : {};
+  if (!identity.usernameLower) return false;
 
   const profileSnap = await getDoc(profileRef(user.uid));
   if (!profileSnap.exists()) return false;
@@ -273,6 +296,7 @@ export async function syncLeagueDisplayName(displayName, expectedUid) {
 
   await updateDoc(ref, {
     name,
+    username: identity.usernameLower,
     updatedAt: serverTimestamp()
   });
   return true;

@@ -1,18 +1,63 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function userProfile(userId) {
-      return /databases/$(database)/documents/users/$(userId)/league/profile;
+    function signedInAs(userId) {
+      return request.auth != null && request.auth.uid == userId;
     }
 
-    match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+    function usernamePath(username) {
+      return /databases/$(database)/documents/usernames/$(username);
+    }
+
+    function validIdentity(data) {
+      return data.keys().hasAll(['fullName', 'username', 'usernameLower'])
+        && data.fullName is string
+        && data.fullName.size() >= 2
+        && data.fullName.size() <= 60
+        && data.username is string
+        && data.usernameLower is string
+        && data.username == data.usernameLower
+        && data.usernameLower.matches('^[a-z0-9_]{3,20}$');
+    }
+
+    // The root user document stores public identity fields only. Progress, league,
+    // reward and history data remain in owner-only subcollections below.
+    match /users/{userId} {
+      allow read: if signedInAs(userId);
+      allow create, update: if signedInAs(userId)
+        && validIdentity(request.resource.data)
+        && getAfter(usernamePath(request.resource.data.usernameLower)).data.uid == userId;
+      // Account deletion is performed by the trusted Worker, not the browser.
+      allow delete: if false;
+    }
+
+    match /users/{userId}/{collectionId}/{document=**} {
+      allow read, write: if signedInAs(userId);
+    }
+
+    // Username reservations are readable to signed-in users for availability checks.
+    // The paired user profile write is required in the same atomic transaction.
+    match /usernames/{username} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != username;
     }
 
     match /leagueWeeks/{weekId}/batches/{batchId} {
       function profileAfterJoin() {
-        return getAfter(userProfile(request.auth.uid)).data.weekId == weekId
-          && getAfter(userProfile(request.auth.uid)).data.batchId == batchId;
+        return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
       }
       function ownMemberAfterJoin() {
         return existsAfter(/databases/$(database)/documents/leagueWeeks/$(weekId)/batches/$(batchId)/members/$(request.auth.uid));
@@ -37,13 +82,13 @@ service cloud.firestore {
       match /members/{memberId} {
         function isCurrentBatchMember() {
           return request.auth != null
-            && get(userProfile(request.auth.uid)).data.weekId == weekId
-            && get(userProfile(request.auth.uid)).data.batchId == batchId;
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
         }
         function joinsThisBatch() {
           return request.auth != null
-            && getAfter(userProfile(request.auth.uid)).data.weekId == weekId
-            && getAfter(userProfile(request.auth.uid)).data.batchId == batchId;
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
         }
         allow read: if request.auth != null && (memberId == request.auth.uid || isCurrentBatchMember());
         allow create, update: if request.auth != null
