@@ -34,7 +34,7 @@ jobs:
           args: >-
             --no-progress
             --accept 200,206,429
-            --exclude-mail
+            --include-mail=false
             --timeout 20
             --max-retries 2
             README.md
