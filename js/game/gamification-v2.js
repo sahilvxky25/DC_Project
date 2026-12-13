@@ -42,9 +42,10 @@ function todaysEvents() {
 
 function missionComplete(id, events) {
   if (id === 'quiz') {
-    const attempts = new Set(events.filter(event => event.type === 'quiz' && event.source === 'module-quiz')
-      .map(event => event.attemptId).filter(Boolean));
-    return attempts.size > 0;
+    const questionCounts = new Map();
+    events.filter(event => event.type === 'quiz' && event.source === 'module-quiz' && event.attemptId)
+      .forEach(event => questionCounts.set(event.attemptId, (questionCounts.get(event.attemptId) || 0) + 1));
+    return [...questionCounts.values()].some(count => count >= 5);
   }
   if (id === 'practical') {
     return events.some(event => event.type === 'practical' && event.completed === true && Number(event.score) >= 80);
