@@ -61,7 +61,9 @@ export function recordPracticalAttempt({
 } = {}) {
   // Existing simulator hooks receive a stable per-source, per-module, per-day key by default.
   // This prevents repeated clicks from minting unlimited practical XP on the same day.
-  const stableAttemptId = attemptId || ['practical', source, moduleId || topicId || 'general', dayNum()].join('_');
+  const stableAttemptId = attemptId || (completed === true && Number(score) >= 80
+    ? ['practical', source, moduleId || topicId || 'general', dayNum()].join('_')
+    : createLearningAttemptId());
   return recordLearningEvent({
     type: 'practical', topicId, topicTitle, moduleId, score, completed, difficulty,
     attemptId: stableAttemptId, durationMs, source,
