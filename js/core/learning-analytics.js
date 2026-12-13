@@ -1,5 +1,6 @@
 import { P, save } from './storage.js';
 import { getTopic, resolveTopicId } from './topic-catalog.js';
+import { applyGamificationEvent } from '../game/gamification-v2.js';
 
 const MAX_EVENTS = 5000;
 const VALID_TYPES = new Set(['quiz', 'challenge', 'revision', 'practical']);
@@ -49,6 +50,7 @@ export function recordLearningEvent(entry = {}) {
   P.notes = P.notes && typeof P.notes === 'object' ? P.notes : {};
   P.notes.learningEvents = list.slice(0, MAX_EVENTS);
   save();
+  applyGamificationEvent(event);
   return true;
 }
 
