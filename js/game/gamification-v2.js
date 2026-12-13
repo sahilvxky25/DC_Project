@@ -94,6 +94,7 @@ export function applyGamificationEvent(event) {
 }
 
 export function getDailyMissionState() {
+  evaluateDailyMissions();
   const day = today();
   const events = todaysEvents();
   const missions = DAILY_MISSIONS.map(mission => ({
@@ -116,7 +117,7 @@ export function getSkillXp(skillId) {
   const history = Array.isArray(P.notes?.learningEvents) ? P.notes.learningEvents : [];
   return history.reduce((total, event) => {
     if (skillForTopic(event.topicId || event.moduleId) !== skillId) return total;
-    if (event.type === 'quiz') return total + (event.correct ? 3 : 1);
+    if (event.type === 'quiz' || event.type === 'challenge') return total + (event.correct ? 3 : 1);
     if (event.type === 'practical') return total + (event.completed === true && Number(event.score) >= 80 ? 10 : 2);
     if (event.type === 'revision') return total + 2;
     return total;
