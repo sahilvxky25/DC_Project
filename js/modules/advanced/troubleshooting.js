@@ -25,6 +25,7 @@ import { $, $$, esc } from '../../core/utils.js';
 import { FAULTS, netsim, TROUBLE } from '../../simulations/troubleshooting.js';
 import { regMod } from '../registry.js';
 import { flag } from '../../app/progress.js';
+import { recordPracticalAttempt } from '../../core/learning-analytics.js';
 
 /* Register "Troubleshooting lab". The router calls mount(root) when the learner opens #/m/trouble and calls the returned function (if any) when they leave. */
 regMod({
@@ -159,7 +160,9 @@ regMod({
         $('#tfb', root).innerHTML = vd('warn', 'Choose a diagnosis first.');
         return;
       }
-      if (v === t.id) {
+      const diagnosed = v === t.id;
+      recordPracticalAttempt({ topicId: 'troubleshooting', moduleId: 'trouble', score: diagnosed ? 100 : 0, completed: diagnosed, difficulty: 'medium', source: 'troubleshooting-diagnosis' });
+      if (diagnosed) {
         if (!done) {
           done = true;
           flag('diagnosed');

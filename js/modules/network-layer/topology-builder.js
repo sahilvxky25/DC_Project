@@ -5,6 +5,7 @@
 import { regMod } from '../registry.js';
 import { $, esc } from '../../core/utils.js';
 import { formatDeviceAddress, packetRoute, testConnectivity, validateTopology } from '../../simulations/topology-simulation.js';
+import { recordPracticalAttempt } from '../../core/learning-analytics.js';
 
 const TYPES = {
   pc: { label: 'PC', icon: '▣' },
@@ -348,6 +349,8 @@ regMod({
     $('#topology-test', root).addEventListener('click', () => {
       const source = $('#topology-source', root).value, target = $('#topology-target', root).value;
       const result = packetRoute(topology.devices, topology.links, source, target);
+      const delivered = result.message.startsWith('Packet delivered');
+      recordPracticalAttempt({ topicId: 'routing', moduleId: 'topology-builder', score: delivered ? 100 : 0, completed: delivered, difficulty: 'medium', source: 'topology-packet-test' });
       const resultBox = $('#topology-test-result', root);
       resultBox.innerHTML = `<div class="topology-test-result ${result.message.startsWith('Packet delivered') ? 'is-ok' : 'is-error'}"><strong>${result.message.startsWith('Packet delivered') ? 'Packet delivered' : 'Packet not delivered'}</strong><p>${escapeHtml(result.message)}</p></div>`;
       addLog(`Packet test ${findDevice(source)?.name || 'source'} → ${findDevice(target)?.name || 'destination'}: ${result.message}`);

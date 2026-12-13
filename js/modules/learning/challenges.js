@@ -29,7 +29,7 @@ import { $, $$, esc } from '../../core/utils.js';
 import { bitStuff } from '../../simulations/framing.js';
 import { regMod } from '../registry.js';
 import { setStat, stat } from '../../app/progress.js';
-import { recordLearningEvent } from '../../core/learning-analytics.js';
+import { createLearningAttemptId, recordLearningEvent } from '../../core/learning-analytics.js';
 
 /**
  * Question bank: [topic, question, options, index of correct option, explanation, hint].
@@ -462,10 +462,12 @@ regMod({
   ],
   mount(root) {
     let qs = [], i = 0, pts = 0, answered = false, hinted = false, res = [], level = Math.max(1, Math.min(5, Number(P.stats.quizLevel) || 1));
+    let attemptId = '', questionStartedAt = 0;
     const shuffle = items => { const copy=items.slice(); for(let n=copy.length-1;n>0;n--){const j=Math.floor(Math.random()*(n+1));[copy[n],copy[j]]=[copy[j],copy[n]];} return copy; };
     const start = () => {
       const tier = level === 1 ? QBANK : (LEVEL_BANKS[level] || QBANK);
       const bank = shuffle(tier).slice(0, 6);
+      attemptId = createLearningAttemptId();
       qs = shuffle([...bank, genQuestion(level), genQuestion(level)]);
       i = 0;
       pts = 0;
@@ -498,6 +500,7 @@ regMod({
         return;
       }
       const q = qs[i];
+      questionStartedAt = Date.now();
       answered = false;
       hinted = false;
       root.innerHTML = panel(
@@ -513,7 +516,7 @@ regMod({
       $('#qs', root).onclick = () => {
         if (!answered) {
           res.push({ tag: q[0], ok: false });
-          recordLearningEvent({ type: 'challenge', topicId: q[0], topicTitle: q[0], moduleId: 'challenges', correct: false, questionId: 'challenge::' + q[1] });
+          recordLearningEvent({ type: 'challenge', topicId: q[0], topicTitle: q[0], moduleId: 'challenges', correct: false, questionId: 'challenge::' + q[1], attemptId, durationMs: Date.now() - questionStartedAt, difficulty: LEVELS[level - 1], source: 'challenges' });
           i++;
           show();
         }
@@ -525,7 +528,7 @@ regMod({
         const k = +b.dataset.k,
           ok = k === q[3];
         res.push({ tag: q[0], ok });
-        recordLearningEvent({ type: 'challenge', topicId: q[0], topicTitle: q[0], moduleId: 'challenges', correct: ok, questionId: 'challenge::' + q[1] });
+        recordLearningEvent({ type: 'challenge', topicId: q[0], topicTitle: q[0], moduleId: 'challenges', correct: ok, questionId: 'challenge::' + q[1], attemptId, durationMs: Date.now() - questionStartedAt, difficulty: LEVELS[level - 1], source: 'challenges' });
         if (ok) pts += hinted ? 1 : 2;
         $$('.opt', root).forEach((o, n) => {
           o.classList.toggle('right', n === q[3]);

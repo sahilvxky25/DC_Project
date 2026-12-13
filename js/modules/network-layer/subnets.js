@@ -28,6 +28,7 @@ import { P } from '../../core/storage.js';
 import { bitRow, hn, kb, panel, sel, statRow, tabset, tbl, vd } from '../../core/ui-helpers.js';
 import { $, fmtN, pickOne } from '../../core/utils.js';
 import { regMod } from '../registry.js';
+import { createLearningAttemptId, recordPracticalAttempt } from '../../core/learning-analytics.js';
 import { flag, stat } from '../../app/progress.js';
 
 /* Register "Addressing and subnets". The router calls mount(root) when the learner opens #/m/subnets and calls the returned function (if any) when they leave. */
@@ -265,6 +266,8 @@ regMod({
               q = {
                 c,
                 kind,
+                attemptId: createLearningAttemptId(),
+                startedAt: Date.now(),
                 ans:
                   kind === 'net'
                     ? ip4(c.n)
@@ -313,6 +316,7 @@ regMod({
               asked++;
               const ok = v === q.ans;
               q.done = true;
+              recordPracticalAttempt({ topicId: 'subnetting', moduleId: 'subnets', score: ok ? 100 : 0, completed: ok, difficulty: 'medium', attemptId: q.attemptId, durationMs: Date.now() - q.startedAt, source: 'subnet-practice' });
               if (ok) {
                 right++;
                 streak++;

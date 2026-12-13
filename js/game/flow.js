@@ -12,7 +12,7 @@ import { levelFor, medalFor, quizBadges, quizXp } from './rules.js';
 import { MEDALS, addXp, checkMeta, grant, setMedal, visitXp, xp, BADGES, updatePill } from './store.js';
 import { boom, gl } from './ui.js';
 import { addMistake } from '../core/mistakes.js';
-import { recordLearningEvent } from '../core/learning-analytics.js';
+import { createLearningAttemptId, recordLearningEvent } from '../core/learning-analytics.js';
 
 const pos = (i, n) => 8 + (i * 84) / (n - 1);
 const shuffle = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(x => x[1]);
@@ -21,10 +21,12 @@ const shuffle = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).
 export function runQuiz(stage, qs, labels, onDone, options = {}) {
   const items = qs.map(s => { const p = s.split('|'); return { q: p[0], a: p[1], o: shuffle(p.slice(1)) }; });
   const next = $('#gnext');
-  let i = 0, right = 0;
+  const attemptId = createLearningAttemptId();
+  let i = 0, right = 0, questionStartedAt = Date.now();
   const t0 = Date.now();
   const show = () => {
     const it = items[i];
+    questionStartedAt = Date.now();
     next.hidden = true;
     stage.innerHTML = `<div class="gdots">${items.map((_, j) => `<i class="${j < i ? 'on' : j === i ? 'cur' : ''}"></i>`).join('')}</div>
       <span class="gchip">${labels[i]}</span><h3 class="gq">${esc(it.q)}</h3>
@@ -32,7 +34,11 @@ export function runQuiz(stage, qs, labels, onDone, options = {}) {
     stage.querySelectorAll('.gopt').forEach(b => b.addEventListener('click', () => {
       const ok = b.textContent === it.a;
       if (ok) right++;
-      if (typeof options.onAnswer === 'function') options.onAnswer({ question: it.q, selectedAnswer: b.textContent, correctAnswer: it.a, options: it.o.slice(), correct: ok, index: i });
+      if (typeof options.onAnswer === 'function') options.onAnswer({
+        question: it.q, selectedAnswer: b.textContent, correctAnswer: it.a,
+        options: it.o.slice(), correct: ok, index: i, attemptId,
+        durationMs: Date.now() - questionStartedAt, difficulty: labels[i],
+      });
       if (!ok && typeof options.onIncorrect === 'function') options.onIncorrect({ question: it.q, selectedAnswer: b.textContent, correctAnswer: it.a, options: it.o.slice() });
       stage.querySelectorAll('.gopt').forEach(x => {
         x.disabled = true;
@@ -200,7 +206,12 @@ export function renderFlow(mod, root, freePlay) {
   function quiz() {
     stage.className = 'gstage';
     runQuiz(stage, meta.q, LEVEL_LABELS, (r, secs) => { res = applyResult(mod.id, r, meta.q.length, secs); res.right = r; if (res.m > 0) boom(); go('reward'); }, {
-      onAnswer: item => recordLearningEvent({ type: 'quiz', moduleId: mod.id, topicId: mod.id, topicTitle: mod.title, correct: item.correct, questionId: mod.id + '::' + item.question }),
+      onAnswer: item => recordLearningEvent({
+        type: 'quiz', moduleId: mod.id, topicId: mod.id, topicTitle: mod.title,
+        correct: item.correct, questionId: mod.id + '::' + item.question,
+        attemptId: item.attemptId, durationMs: item.durationMs, difficulty: item.difficulty,
+        source: 'module-quiz',
+      }),
       onIncorrect: item => addMistake({ ...item, moduleId: mod.id, moduleTitle: mod.title }),
     });
   }

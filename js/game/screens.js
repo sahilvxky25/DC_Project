@@ -133,7 +133,12 @@ export function renderDaily() {
     stage.innerHTML = `<div class="greward"><div class="gmedal">${right ? '🌟' : '💪'}</div><h3>+${right ? 50 : 5} XP</h3><p>${right ? 'Correct! See you tomorrow.' : 'Good try. Every question teaches something.'}</p></div>`;
     next.textContent = 'Back to map ▸'; next.hidden = false; next.onclick = () => (location.hash = '#/');
   }, {
-    onAnswer: item => recordLearningEvent({ type: 'quiz', moduleId: dailyModuleId, topicId: dailyModuleId, topicTitle: dailyModuleTitle, correct: item.correct, questionId: dailyModuleId + '::' + item.question }),
+    onAnswer: item => recordLearningEvent({
+      type: 'quiz', moduleId: dailyModuleId, topicId: dailyModuleId, topicTitle: dailyModuleTitle,
+      correct: item.correct, questionId: dailyModuleId + '::' + item.question,
+      attemptId: item.attemptId, durationMs: item.durationMs, difficulty: item.difficulty,
+      source: 'daily-quiz',
+    }),
     onIncorrect: item => addMistake({ ...item, moduleId: dailyModuleId, moduleTitle: dailyModuleTitle }),
   });
 }

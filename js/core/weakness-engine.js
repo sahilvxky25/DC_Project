@@ -1,6 +1,7 @@
 import { P } from './storage.js';
 import { getLearningEvents, normaliseTopicId } from './learning-analytics.js';
 import { DC } from './state.js';
+import { TOPIC_CATALOG, getTopicModuleId } from './topic-catalog.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const MIN_ATTEMPTS = 5;
@@ -11,7 +12,8 @@ const TITLES = {
   arq: 'Reliable Transfer (ARQ)', ip: 'IP Networking', tls: 'TLS',
   encoding: 'Encoding', http: 'HTTP',
 };
-const titleFor = (id, rows) => rows.find(x => x.topicTitle)?.topicTitle
+const titleFor = (id, rows) => TOPIC_CATALOG[id]?.title
+  || rows.find(x => x.topicTitle)?.topicTitle
   || TITLES[id] || DC.mods.find(m => m.id === id)?.title
   || id.split('-').map(x => x.charAt(0).toUpperCase() + x.slice(1)).join(' ');
 
@@ -93,6 +95,7 @@ export function analyseWeaknesses(now = Date.now()) {
       : attempts ? 'Low' : 'Insufficient data';
     const module = DC.mods.find(m => m.id === bucket.topicId
       || m.id === bucket.topicId.replace(/-and-/g, '-'));
+    const moduleId = module?.id || getTopicModuleId(bucket.topicId);
     const priority = weakness === null ? 'Not enough data'
       : weakness >= 66 && attempts >= HIGH_PRIORITY_MIN_ATTEMPTS ? 'High priority'
       : weakness >= 46 ? 'Needs improvement'
@@ -106,13 +109,15 @@ export function analyseWeaknesses(now = Date.now()) {
       quizAttempts: quiz.length,
       challengeAccuracy: challengeAccuracy === null ? null : Math.round(challengeAccuracy),
       practicalSuccess: practicalSuccess === null ? null : Math.round(practicalSuccess),
+      performance: performance === null ? null : Math.round(performance),
       weakness,
       confidence,
       attempts,
       revisionCount: bucket.revisions.length,
       daysSinceRevision,
+      lastRevision,
       lastActivity,
-      moduleId: module?.id || (DC.mods.some(m => m.id === bucket.topicId) ? bucket.topicId : null),
+      moduleId: moduleId || (DC.mods.some(m => m.id === bucket.topicId) ? bucket.topicId : null),
       priority,
     };
   }).sort((a, b) => {
