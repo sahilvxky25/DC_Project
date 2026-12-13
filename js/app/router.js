@@ -34,7 +34,7 @@ import { icon, vd } from '../core/ui-helpers.js';
 import { $, esc } from '../core/utils.js';
 import { CORE, GROUPS, modById } from '../modules/registry.js';
 import { crumbs, setStage } from './navigation.js';
-import { renderDaily, renderHome, renderProfile, renderZone } from '../game/screens.js';
+import { renderDaily, renderHome, renderMissions, renderProfile, renderZone } from '../game/screens.js';
 import { renderBookmarks, renderRecentlyViewed } from './dashboard.js';
 import { renderFlow } from '../game/flow.js';
 import { ZONES } from '../game/data.js';
@@ -237,12 +237,12 @@ export function route() {
     crumbs(['Bookmarked Modules']);
     document.title = 'Bookmarked Modules · BitSecure';
     renderBookmarks();
-  } else if (kind === 'profile' || kind === 'daily') {
+  } else if (kind === 'profile' || kind === 'daily' || kind === 'missions') {
     currentKey = kind;
     setStage('dash');
-    crumbs([kind === 'daily' ? 'Daily challenge' : 'Profile']);
-    document.title = 'BitSecure';
-    (kind === 'daily' ? renderDaily : renderProfile)();
+    crumbs([kind === 'daily' ? 'Daily challenge' : kind === 'missions' ? 'Daily missions' : 'Profile']);
+    document.title = kind === 'missions' ? 'Daily Missions · BitSecure' : 'BitSecure';
+    (kind === 'daily' ? renderDaily : kind === 'missions' ? renderMissions : renderProfile)();
   } else {
     currentKey = 'dash';
     setStage('dash');
