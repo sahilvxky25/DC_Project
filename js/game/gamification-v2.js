@@ -28,12 +28,6 @@ function skillForTopic(topicId) {
   return SKILL_GROUPS.find(skill => skill.topics.includes(topic))?.id || null;
 }
 
-function incrementSkillXp(skillId, amount) {
-  if (!skillId || amount <= 0) return;
-  const key = 'skillXp_' + skillId;
-  P.stats[key] = Math.max(0, Number(P.stats[key]) || 0) + amount;
-}
-
 function todaysEvents() {
   return Array.isArray(P.notes?.learningEvents)
     ? P.notes.learningEvents.filter(event => event && dayKey(event.timestamp) === today())
@@ -84,15 +78,6 @@ function evaluateDailyMissions() {
  */
 export function applyGamificationEvent(event) {
   if (!event || !event.id) return { practicalXp: 0, missionIds: [] };
-  const skillId = skillForTopic(event.topicId || event.moduleId);
-  if (event.type === 'quiz') {
-    incrementSkillXp(skillId, event.correct ? 3 : 1);
-  } else if (event.type === 'practical') {
-    incrementSkillXp(skillId, event.completed === true && Number(event.score) >= 80 ? 10 : 2);
-  } else if (event.type === 'revision') {
-    incrementSkillXp(skillId, 2);
-  }
-
   let practicalXp = 0;
   if (event.type === 'practical' && event.completed === true && Number(event.score) >= 80) {
     const key = practicalRewardKey(event.id);
@@ -128,5 +113,12 @@ export function getDailyMissionState() {
 }
 
 export function getSkillXp(skillId) {
-  return Math.max(0, Number(P.stats['skillXp_' + skillId]) || 0);
+  const history = Array.isArray(P.notes?.learningEvents) ? P.notes.learningEvents : [];
+  return history.reduce((total, event) => {
+    if (skillForTopic(event.topicId || event.moduleId) !== skillId) return total;
+    if (event.type === 'quiz') return total + (event.correct ? 3 : 1);
+    if (event.type === 'practical') return total + (event.completed === true && Number(event.score) >= 80 ? 10 : 2);
+    if (event.type === 'revision') return total + 2;
+    return total;
+  }, 0);
 }
