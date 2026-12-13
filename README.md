@@ -260,18 +260,11 @@ If you discover a security vulnerability, please report it privately and do not 
 
 The in-app Privacy Policy is available from the site footer at `#/privacy`. It describes account and learning-progress data, Firebase/Google services, browser storage, cookie preferences, and privacy-request limitations. Keep it synchronized with actual data practices whenever features or integrations change. Before public launch, provide a monitored privacy contact and implement/verify the account and data deletion process described to users.
 
-## Support Us
-
-The Support Us page supports both **direct UPI QR** and **Razorpay Checkout**. Direct UPI payments go to the displayed payee and are not automatically confirmed by BitSecure. Razorpay payments are checked against the original order and captured status before the backend records their verified status. The site does not issue tax receipts or claim tax deductibility.
-
 ## Support BitSecure
 
-The Support Us page supports two contribution routes:
+The Support Us page directs contributors to BitSecure's hosted [Razorpay payment page](https://razorpay.me/@bitsecure). On that page, contributors can enter or confirm an amount and choose from the payment methods enabled for the merchant account, such as UPI, cards, or net banking.
 
-- **Direct UPI:** the existing QR code, UPI ID and UPI app intent remain available. These payments go directly to the displayed payee and are not automatically confirmed by the website.
-- **Razorpay Checkout:** secure hosted checkout creates an order through the Cloudflare Worker. The Worker verifies the checkout signature, confirms the payment amount and captured status with Razorpay, and records the verified contribution in Firestore.
-
-See [Payment setup and deployment](docs/PAYMENTS_SETUP.md) before enabling online payments. Test Mode, webhook configuration, Firestore rules, service-account secrets, administrator UID configuration and privacy review are required before switching to Live Mode. Direct UPI contributions are not included in Razorpay totals.
+Payments are completed on Razorpay's hosted page. BitSecure does not provide a separate direct-UPI QR payment flow on the Support Us page, and the site does not ask users to share their UPI PIN, card number, or banking password. Contributions are voluntary project support, not a purchase or investment, and are not represented as tax-deductible.
 
 ## Sponsor BitSecure on GitHub
 
