@@ -11,7 +11,7 @@ import { boom } from './ui.js';
 import { addMistake } from '../core/mistakes.js';
 import { recordLearningEvent } from '../core/learning-analytics.js';
 import { learningPathDashboardHTML } from '../app/learning-path.js';
-import { DAILY_MISSIONS, getDailyMissionState, getSkillXp, SKILL_CATALOG } from './gamification-v2.js';
+import { getDailyMissionState, getSkillXp, SKILL_CATALOG } from './gamification-v2.js';
 
 // Pick a different fact from the one most recently shown in this app session.
 let lastFactIndex = -1;
