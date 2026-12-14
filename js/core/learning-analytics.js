@@ -1,7 +1,6 @@
 import { P, save } from './storage.js';
 import { getTopic, resolveTopicId } from './topic-catalog.js';
 import { applyGamificationEvent } from '../game/gamification-v2.js';
-import { dayNum } from '../game/rules.js';
 
 const MAX_EVENTS = 5000;
 const VALID_TYPES = new Set(['quiz', 'challenge', 'revision', 'practical']);
@@ -59,14 +58,12 @@ export function recordPracticalAttempt({
   topicId, topicTitle, moduleId, score, completed = true, difficulty = 'medium',
   attemptId, durationMs, source = 'simulator',
 } = {}) {
-  // Existing simulator hooks receive a stable per-source, per-module, per-day key by default.
-  // This prevents repeated clicks from minting unlimited practical XP on the same day.
-  const stableAttemptId = attemptId || (completed === true && Number(score) >= 80
-    ? ['practical', source, moduleId || topicId || 'general', dayNum()].join('_')
-    : createLearningAttemptId());
+  // Each invocation is a distinct history event unless the caller supplies the same
+  // attemptId again to identify a duplicate submission of that actual attempt.
+  const learningAttemptId = attemptId || createLearningAttemptId();
   return recordLearningEvent({
     type: 'practical', topicId, topicTitle, moduleId, score, completed, difficulty,
-    attemptId: stableAttemptId, durationMs, source,
+    attemptId: learningAttemptId, durationMs, source,
   });
 }
 
