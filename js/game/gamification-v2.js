@@ -77,8 +77,9 @@ function evaluateDailyMissions() {
 
 /**
  * Called only after a new learning event has been stored.
- * Practical XP is awarded for a completed attempt with a score >= 80; repeated event IDs
- * cannot award the same practical reward twice on this progress snapshot.
+ * Practical XP is awarded for a completed attempt with a score >= 80. Learning-event IDs
+ * deduplicate individual attempts; the separate practical reward key enforces the daily
+ * source/module XP cap even when multiple distinct attempts are recorded.
  */
 export function applyGamificationEvent(event) {
   if (!event || !event.id) return { practicalXp: 0, missionIds: [] };
