@@ -71,6 +71,15 @@ BitSecure can be explored without creating an account. Guest progress is saved l
 - Weekly competition uses Bronze, Silver, Gold, Platinum, and Diamond tiers, with batches designed for up to 20 learners.
 - Weekly XP, lifetime XP, module quiz rewards, daily quiz rewards, promotions/demotions, and profile decorations are tracked separately by the feature logic.
 
+### Gamification 2.0 foundation
+
+- **Skill XP:** learning events are classified into Link and Error Control, Reliable Transfer, Network Layer, Transport Layer, Application Layer, and Security and Diagnostics. Skill XP is derived from the merged learning-event history so offline-device merges do not overwrite a cumulative skill counter.
+- **Practical rewards:** the existing topology packet-test and troubleshooting diagnosis hooks record practical attempts. A completed attempt scoring at least 80% earns 30–50 provisional XP; a successful source/module attempt is idempotent for the local day. Failed attempts remain in learning history but do not earn completion XP.
+- **Daily missions:** one completed five-question module quiz, one qualifying practical simulation, and one Quick Revision activity earn 20, 40, and 20 XP respectively, plus a 30 XP completion bonus. Mission state is stored alongside existing achievements and resets at the learner's local midnight.
+- **Navigation:** Daily Missions is available from the sidebar and dashboard; skill XP appears on the learner profile.
+
+These rewards currently run in the browser and are provisional. The team, seasonal and shared skill-leaderboard systems are not part of this initial foundation. Add trusted backend validation before using any reward for prizes or authoritative rankings.
+
 **Competition security limitation:** the browser implementation submits XP events directly to Firestore. Per-user member documents help isolate writes, but a determined user can still forge their own score through the Firestore API. Do not use these scores for prizes, paid benefits, or trusted rankings until quiz attempts and score awards are validated by a trusted backend (for example, a Firebase Cloud Function or an existing server API). Client-side Firestore rules are not a substitute for server-side validation. The client also computes weekly promotion/demotion when a learner returns in the new UTC week; production competition should use a trusted scheduled settlement process.
 
 ### Optional local network inventory helper

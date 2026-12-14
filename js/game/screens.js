@@ -11,6 +11,7 @@ import { boom } from './ui.js';
 import { addMistake } from '../core/mistakes.js';
 import { recordLearningEvent } from '../core/learning-analytics.js';
 import { learningPathDashboardHTML } from '../app/learning-path.js';
+import { getDailyMissionState, getSkillXp, SKILL_CATALOG } from './gamification-v2.js';
 
 // Pick a different fact from the one most recently shown in this app session.
 let lastFactIndex = -1;
@@ -62,6 +63,7 @@ export function renderHome() {
     <a class="osi-home-card" href="#/m/osi-journey"><span class="osi-home-icon">🌐</span><span><b>Interactive OSI Layer Journey</b><small>Follow a message through all 7 layers, from sender to receiver</small></span><strong>Start journey →</strong></a>
     <a class="mistake-home-card" href="#/mistakes"><span class="mistake-home-icon">📓</span><span><b>Mistake Notebook</b><small>Review incorrect quiz answers and practise weak topics</small></span><strong>Review mistakes →</strong></a>
     <a class="mistake-home-card" href="#/insights"><span class="mistake-home-icon">📊</span><span><b>My Learning Insights</b><small>Find topics that need more practice and track your learning patterns</small></span><strong>View insights →</strong></a>
+    <a class="mistake-home-card" href="#/missions"><span class="mistake-home-icon">🎯</span><span><b>Daily Missions</b><small>Three learning objectives with XP rewards, practical practice and revision</small></span><strong>View missions →</strong></a>
     <h3 class="gh">Zones</h3>
     <div class="ggrid">${ZONES.map(z => {
       const ids = zoneMods(z.id).filter(i => META[i].q), n = ids.filter(isDone).length;
@@ -106,6 +108,7 @@ export function renderProfile() {
       <div class="gcard static" style="--l:#d4f5cf;--d:#21b573"><small>Total XP</small><b>⭐ ${xp()}</b><small>${q.filter(isDone).length}/${q.length} quiz modules finished</small></div></div>
     <h3 class="gh">Special badges</h3><div class="ggrid">${Object.keys(BADGES).map(b => tile(BADGES[b][1], b === 'egg' && !hasBadge(b) ? '???' : BADGES[b][0], BADGES[b][2], hasBadge(b))).join('')}</div>
     <h3 class="gh">Module medals</h3><div class="ggrid">${q.filter(byId).map(id => { const m = medal(id); return tile(MEDALS[m], byId(id).title, ['Not earned yet', 'Bronze', 'Silver', 'Gold'][m], m > 0); }).join('')}</div>
+    <h3 class="gh">Skill XP</h3><div class="ggrid">${SKILL_CATALOG.map(skill => tile('⭐', skill.title, `${getSkillXp(skill.id)} skill XP`, getSkillXp(skill.id) > 0)).join('')}</div>
     <h3 class="gh">Lab achievements</h3><div class="ggrid">${ACH.map(a => tile(a.icon, a.name, a.desc, !!P.ach[a.id])).join('')}</div>
     <h3 class="gh">Recent core-lab runs</h3>${P.runs.length ? `<div class="gcard static" style="--l:#fff;--d:#ffffff22"><table class="gruns"><tbody>${P.runs.slice(0, 5).map(r => `<tr><td>${new Date(r.ts || 0).toLocaleString()}</td><td>${r.packets} packets</td><td>${r.loss}% loss</td><td>${r.retries} retries</td><td>${r.ok ? '✅ delivered' : '⚠️ incomplete'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="gfoot">No runs yet. Try the core lab!</p>'}
     <div class="gcols"><a class="gcard" href="#/m/challenges" style="--l:#ffd1e1;--d:#ec4f9c"><span class="ge">🎯</span><b>Challenges and checks</b><small>Extra practice with levels 1 to 5.</small></a>
@@ -141,4 +144,26 @@ export function renderDaily() {
     }),
     onIncorrect: item => addMistake({ ...item, moduleId: dailyModuleId, moduleTitle: dailyModuleTitle }),
   });
+}
+
+/** Three repeatable daily objectives, persisted in the existing progress/achievement merge model. */
+export function renderMissions() {
+  const state = getDailyMissionState();
+  const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  $('#dash').innerHTML = `<div class="ghome"><a class="gback" href="#/">‹ Map</a>
+    <div class="gcard static" style="--l:#ffe9a8;--d:#8a5cff">
+      <span class="ge">🎯</span><small>DAILY MISSIONS · ${esc(dateLabel)}</small>
+      <b>${state.completed}/${state.total} objectives completed</b>
+      ${bar((state.completed / state.total) * 100)}
+      <small>Complete all three to unlock an extra ${state.bonus} XP bonus.</small>
+    </div>
+    <div class="ggrid wide">${state.missions.map(mission => `
+      <div class="gcard ${mission.completed ? 'static' : ''}" style="--l:${mission.completed ? '#d4f5cf' : '#fff3c4'};--d:${mission.completed ? '#21b573' : '#f2a30a'}">
+        <span class="ge">${mission.completed ? '✅' : mission.icon}</span>
+        <b>${esc(mission.title)}</b><small>${esc(mission.description)}</small>
+        <div class="gmeta"><span class="gchip">${mission.completed ? 'Completed' : 'In progress'}</span><b>+${mission.reward} XP</b></div>
+      </div>`).join('')}</div>
+    <div class="gcard static"><b>Full completion bonus</b><small>${state.bonusClaimed ? 'Already claimed today.' : 'Earned automatically when all three missions are complete.'}</small><b>+${state.bonus} XP</b></div>
+    <p class="gfoot">Missions reset at your local midnight. Complete a module quiz, a qualifying practical simulation and a Quick Revision activity.</p>
+  </div>`;
 }

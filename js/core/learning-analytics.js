@@ -1,5 +1,6 @@
 import { P, save } from './storage.js';
 import { getTopic, resolveTopicId } from './topic-catalog.js';
+import { applyGamificationEvent } from '../game/gamification-v2.js';
 
 const MAX_EVENTS = 5000;
 const VALID_TYPES = new Set(['quiz', 'challenge', 'revision', 'practical']);
@@ -26,7 +27,7 @@ export function recordLearningEvent(entry = {}) {
   const timestamp = Number(entry.timestamp);
   const durationMs = safeDuration(entry.durationMs);
   const event = {
-    id: String(entry.id || ('learn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10))),
+    id: String(entry.id || (type === 'practical' && entry.attemptId ? entry.attemptId : 'learn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10))),
     type,
     moduleId: moduleId || topic?.modules?.[0] || topicId,
     topicId,
@@ -49,6 +50,7 @@ export function recordLearningEvent(entry = {}) {
   P.notes = P.notes && typeof P.notes === 'object' ? P.notes : {};
   P.notes.learningEvents = list.slice(0, MAX_EVENTS);
   save();
+  applyGamificationEvent(event);
   return true;
 }
 
@@ -56,9 +58,12 @@ export function recordPracticalAttempt({
   topicId, topicTitle, moduleId, score, completed = true, difficulty = 'medium',
   attemptId, durationMs, source = 'simulator',
 } = {}) {
+  // Each invocation is a distinct history event unless the caller supplies the same
+  // attemptId again to identify a duplicate submission of that actual attempt.
+  const learningAttemptId = attemptId || createLearningAttemptId();
   return recordLearningEvent({
     type: 'practical', topicId, topicTitle, moduleId, score, completed, difficulty,
-    attemptId: attemptId || createLearningAttemptId(), durationMs, source,
+    attemptId: learningAttemptId, durationMs, source,
   });
 }
 
