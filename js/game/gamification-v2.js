@@ -21,7 +21,11 @@ export const SKILL_CATALOG = SKILL_GROUPS;
 const today = () => dayNum();
 const dayKey = (timestamp) => dayNum(new Date(Number(timestamp) || 0));
 const missionKey = (day, id) => 'g_mission_' + day + '_' + id;
-const practicalRewardKey = id => 'g_practical_reward_' + String(id).replace(/[^a-zA-Z0-9_-]/g, '_');
+// Keep the existing once-per-source/module/local-day reward cap independent of
+// event IDs. The key format intentionally matches existing saved reward markers.
+const practicalRewardKey = event => 'g_practical_reward_' +
+  ['practical', event.source || 'simulator', event.moduleId || event.topicId || 'general', dayKey(event.timestamp)]
+    .join('_').replace(/[^a-zA-Z0-9_-]/g, '_');
 
 function skillForTopic(topicId) {
   const topic = resolveTopicId(topicId);
@@ -80,7 +84,7 @@ export function applyGamificationEvent(event) {
   if (!event || !event.id) return { practicalXp: 0, missionIds: [] };
   let practicalXp = 0;
   if (event.type === 'practical' && event.completed === true && Number(event.score) >= 80) {
-    const key = practicalRewardKey(event.id);
+    const key = practicalRewardKey(event);
     if (!P.ach[key]) {
       const score = Number(event.score);
       practicalXp = score >= 95 ? 50 : score >= 90 ? 40 : 30;
