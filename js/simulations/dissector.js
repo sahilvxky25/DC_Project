@@ -78,7 +78,8 @@ function parseIpv6Frame(b, r) {
     const sp = rd16(payload, 0), dp = rd16(payload, 2), seq = rd32(payload, 4), ack = rd32(payload, 8);
     const headerLength = (payload[12] >> 4) * 4, flags = payload[13], win = rd16(payload, 14);
     if (headerLength < 20 || headerLength > payload.length) { r.info = 'Malformed TCP header'; return r; }
-    const data = payload.slice(headerLength), names = flagNames(flags);\n    const pseudo6 = [...b.slice(off + 8, off + 40), (payload.length >>> 24) & 255, (payload.length >>> 16) & 255, (payload.length >>> 8) & 255, payload.length & 255, 0, 0, 0, 6];\n    const tcpChecksumOk = sum16([...pseudo6, ...payload]) === 0xffff;\n    r.checks.push({ layer: 'TCP checksum (IPv6)', ok: tcpChecksumOk, detail: 'field 0x' + rd16(payload, 16).toString(16).padStart(4, '0') });
+    const data = payload.slice(headerLength), names = flagNames(flags);
+    const pseudo6 = [...b.slice(off + 8, off + 40), (payload.length >>> 24) & 255, (payload.length >>> 16) & 255, (payload.length >>> 8) & 255, payload.length & 255, 0, 0, 0, 6];\n    const tcpChecksumOk = sum16([...pseudo6, ...payload]) === 0xffff;\n    r.checks.push({ layer: 'TCP checksum (IPv6)', ok: tcpChecksumOk, detail: 'field 0x' + rd16(payload, 16).toString(16).padStart(4, '0') });
     r.protos.add('tcp'); Object.assign(r.f, { 'tcp.srcport': sp, 'tcp.dstport': dp, 'tcp.port': [sp, dp], 'tcp.seq': seq, 'tcp.ack': ack, 'tcp.len': data.length, 'tcp.flags.syn': !!(flags & 2), 'tcp.flags.ack': !!(flags & 16), 'tcp.flags.fin': !!(flags & 1), 'tcp.flags.rst': !!(flags & 4) });
     r.layers.push({ name: 'Transmission Control Protocol', summary: sp + ' → ' + dp + ' [' + names.join(', ') + ']', off: cursor, len: headerLength, fields: [
       { k: 'Source port', v: sp, off: cursor, len: 2 }, { k: 'Destination port', v: dp, off: cursor + 2, len: 2 },
@@ -90,7 +91,8 @@ function parseIpv6Frame(b, r) {
     r.seqKey = source + '>' + destination + ':' + sp + '>' + dp + ':' + seq + ':' + data.length;
     if (data.length) r.layers.push({ name: 'Payload', summary: data.length + ' bytes', off: cursor + headerLength, len: data.length, fields: [{ k: 'Data', v: hexs(data.slice(0, 24)), off: cursor + headerLength, len: data.length }] });
   } else if (next === 17 && payload.length >= 8) {
-    const sp = rd16(payload, 0), dp = rd16(payload, 2), length = rd16(payload, 4), data = payload.slice(8, Math.min(payload.length, length));\n    const pseudo6 = [...b.slice(off + 8, off + 40), (payload.length >>> 24) & 255, (payload.length >>> 16) & 255, (payload.length >>> 8) & 255, payload.length & 255, 0, 0, 0, 17];\n    const udpChecksum = rd16(payload, 6), udpChecksumOk = udpChecksum !== 0 && sum16([...pseudo6, ...payload]) === 0xffff;\n    r.checks.push({ layer: 'UDP checksum (IPv6)', ok: udpChecksumOk, detail: 'field 0x' + udpChecksum.toString(16).padStart(4, '0') });
+    const sp = rd16(payload, 0), dp = rd16(payload, 2), length = rd16(payload, 4), data = payload.slice(8, Math.min(payload.length, length));
+    const pseudo6 = [...b.slice(off + 8, off + 40), (payload.length >>> 24) & 255, (payload.length >>> 16) & 255, (payload.length >>> 8) & 255, payload.length & 255, 0, 0, 0, 17];\n    const udpChecksum = rd16(payload, 6), udpChecksumOk = udpChecksum !== 0 && sum16([...pseudo6, ...payload]) === 0xffff;\n    r.checks.push({ layer: 'UDP checksum (IPv6)', ok: udpChecksumOk, detail: 'field 0x' + udpChecksum.toString(16).padStart(4, '0') });
     r.protos.add('udp'); Object.assign(r.f, { 'udp.srcport': sp, 'udp.dstport': dp, 'udp.port': [sp, dp] });
     r.layers.push({ name: 'User Datagram Protocol', summary: sp + ' → ' + dp, off: cursor, len: 8, fields: [
       { k: 'Source port', v: sp, off: cursor, len: 2 }, { k: 'Destination port', v: dp, off: cursor + 2, len: 2 },
