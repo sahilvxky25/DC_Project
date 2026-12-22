@@ -12,7 +12,7 @@ export function protocolHierarchy(packets) {
     for (const name of new Set(chain)) counts.set(name, (counts.get(name) || 0) + 1);
   }
   return [...counts.entries()]
-    .map(([protocol, packets]) => ({ protocol, packets, percent: packets.length }))
+    .map(([protocol, count]) => ({ protocol, packets: count, percent: Math.round((count / Math.max(1, packets.length)) * 1000) / 10 }))
     .sort((a, b) => b.packets - a.packets || a.protocol.localeCompare(b.protocol));
 }
 
