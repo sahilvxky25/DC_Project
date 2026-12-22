@@ -44,6 +44,8 @@ const CAP_SCEN = {
 const CAP_FILTERS = [
   'tcp',
   'udp',
+  'icmp',
+  'ipv6',
   'dns',
   'http',
   'tcp.flags.syn',
@@ -59,7 +61,7 @@ regMod({
   id: 'capture',
   group: 'adv',
   title: 'Packet capture explorer',
-  desc: 'Browse a capture like a protocol analyzer: filter packets, open each layer, and see which bytes a field occupies.',
+  desc: 'Inspect Ethernet, IPv4/IPv6, TCP, UDP, ICMP, DNS and HTTP traffic with display filters, protocol statistics, packet timelines and TCP stream reconstruction.',
   obj: [
     'Use display filters such as tcp.port==80 && tcp.len>0.',
     'Expand the decoded layers and click a field to highlight its bytes.',
@@ -71,7 +73,9 @@ regMod({
     "TCP/UDP ports help identify application conversations.",
     "Expand protocol layers to inspect decoded headers and fields.",
     "Selecting a field can highlight its byte range in the packet.",
-    "Follow TCP streams to reconstruct conversations and spot retransmissions."
+    "Follow TCP streams to reconstruct bidirectional application conversations.",
+    "Use the protocol hierarchy and packet timeline to understand capture composition and timing.",
+    "IPv6 and ICMP packets expose their decoded header fields alongside IPv4 traffic."
   ],
   mount(root) {
     let pk = [],
@@ -99,9 +103,9 @@ regMod({
       const streams = buildTcpStreams(pk);
       $('#cstream', root).innerHTML = '<option value="">Select a TCP connection…</option>' + streams.map((stream, index) => '<option value="' + index + '">' + esc(stream.key) + '</option>').join('');
       const max = Math.max(1, ...hierarchy.map(item => item.packets));
-      const bars = hierarchy.map(item => '<div class="cap-proto-row"><span>' + esc(item.protocol) + '</span><span class="cap-proto-track"><i style="width:' + Math.max(2, item.packets / max * 100) + '%"></i></span><b>' + item.packets + '</b><small>' + item.percent + '%</small></div>').join('');
+      const bars = hierarchy.map(item => '<div class="cap-proto-row" style="display:grid;grid-template-columns:minmax(110px,1fr) 2fr auto auto;gap:8px;align-items:center;margin:6px 0"><span>' + esc(item.protocol) + '</span><span class="cap-proto-track" style="display:block;height:8px;background:var(--line,#ddd);border-radius:8px;overflow:hidden"><i style="display:block;height:100%;background:var(--accent,#3984d6);width:' + Math.max(2, item.packets / max * 100) + '%"></i></span><b>' + item.packets + '</b><small>' + item.percent + '%</small></div>').join('');
       const first = pk[0]?.t || 0, last = pk[pk.length - 1]?.t || 1;
-      const timeline = pk.map(packet => { const position = last === first ? 0 : ((packet.t - first) / (last - first)) * 100; return '<span title="Packet ' + packet.no + ': ' + packet.t.toFixed(1) + ' ms" style="left:' + position + '%"></span>'; }).join('');
+      const timeline = pk.map(packet => { const position = last === first ? 0 : ((packet.t - first) / (last - first)) * 100; return '<i title="Packet ' + packet.no + ': ' + packet.t.toFixed(1) + ' ms" style="position:absolute;left:' + position + '%;bottom:0;height:18px;width:3px;background:var(--accent,#3984d6);border-radius:2px"></i>'; }).join('');
       $('#cstats', root).innerHTML = '<div class="cols2"><section class="panel"><h3>Protocol hierarchy</h3><p class="hint">Packets containing each decoded protocol.</p>' + (bars || '<p class="hint">No protocol data.</p>') + '</section><section class="panel"><h3>Packet timeline</h3><p class="hint">' + pk.length + ' packets · ' + Math.max(0, last - first).toFixed(1) + ' ms capture span</p><div class="cap-timeline">' + timeline + '</div><div class="cap-time-labels"><span>' + first.toFixed(1) + ' ms</span><span>' + last.toFixed(1) + ' ms</span></div></section></div>';
     };
     const list = () => {
@@ -207,6 +211,6 @@ regMod({
       }).join('');
       $('#cfol', root).innerHTML = panel('TCP stream · ' + stream.key, '<p class="hint">Bidirectional TCP payload reconstruction, ordered by sequence number. Identical retransmitted starting sequence numbers are deduplicated; missing sequence ranges are marked as gaps.</p>' + out);
     };
-        load();
+    load();
   },
 });
