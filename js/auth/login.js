@@ -668,15 +668,85 @@ async function makeSquareProfileImage(file) {
   }
 }
 
+const pendingProfileImageDeletions = new Set();
+
+function pendingProfileImageDeletionKey(uid) {
+  return `bitsecure.profile-image-deletions.${uid}`;
+}
+
+function readPendingProfileImageDeletions(uid) {
+  let stored = [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(pendingProfileImageDeletionKey(uid)) || '[]');
+    if (Array.isArray(parsed)) stored = parsed;
+  } catch {}
+  const prefix = `users/${uid}/profile/avatar-`;
+  return [...new Set([...stored, ...pendingProfileImageDeletions].filter(path =>
+    typeof path === 'string' && path.startsWith(prefix) && path.endsWith('.webp')
+  ))];
+}
+
+function savePendingProfileImageDeletions(uid, paths) {
+  const prefix = `users/${uid}/profile/avatar-`;
+  const safePaths = [...new Set(paths.filter(path =>
+    typeof path === 'string' && path.startsWith(prefix) && path.endsWith('.webp')
+  ))];
+  pendingProfileImageDeletions.clear();
+  safePaths.forEach(path => pendingProfileImageDeletions.add(path));
+  try {
+    if (safePaths.length) localStorage.setItem(pendingProfileImageDeletionKey(uid), JSON.stringify(safePaths));
+    else localStorage.removeItem(pendingProfileImageDeletionKey(uid));
+  } catch (error) {
+    console.warn('Pending profile-image deletions could not be persisted locally:', error);
+  }
+  return safePaths;
+}
+
+async function deleteProfileImageObject(path, uid) {
+  const pending = readPendingProfileImageDeletions(uid);
+  try {
+    await deleteObject(storageRef(storage, path));
+    savePendingProfileImageDeletions(uid, pending.filter(item => item !== path));
+    return true;
+  } catch (error) {
+    if (error?.code === 'storage/object-not-found') {
+      savePendingProfileImageDeletions(uid, pending.filter(item => item !== path));
+      return true;
+    }
+    savePendingProfileImageDeletions(uid, [...pending, path]);
+    console.warn('A profile image could not be removed from Storage and is queued for retry:', path, error);
+    return false;
+  }
+}
+
+async function retryPendingProfileImageDeletions(uid) {
+  const pending = readPendingProfileImageDeletions(uid);
+  const remaining = [];
+  for (const path of pending) {
+    try {
+      await deleteObject(storageRef(storage, path));
+    } catch (error) {
+      if (error?.code !== 'storage/object-not-found') {
+        remaining.push(path);
+        console.warn('A queued profile-image deletion is still pending:', path, error);
+      }
+    }
+  }
+  savePendingProfileImageDeletions(uid, remaining);
+  return { deleted: pending.length - remaining.length, remaining: remaining.length };
+}
+
 async function removePreviousStoredProfileImage(photoURL, uid) {
   const oldPath = storagePathFromPhotoURL(photoURL, uid);
-  if (!oldPath) return;
-  try {
-    await deleteObject(storageRef(storage, oldPath));
-  } catch (error) {
-    // The profile URL has already changed; a cleanup failure must not undo the user's update.
-    console.warn('The previous profile image could not be removed from Storage:', error);
-  }
+  if (!oldPath) return { deleted: false, remaining: readPendingProfileImageDeletions(uid).length };
+  const deleted = await deleteProfileImageObject(oldPath, uid);
+  return { deleted, remaining: readPendingProfileImageDeletions(uid).length };
+}
+
+function pendingDeletionMessage(count) {
+  return count === 1
+    ? ' 1 old image deletion is pending and will be retried.'
+    : ` ${count} old image deletions are pending and will be retried.`;
 }
 
 function openProfileEditor({ required = false } = {}) {
@@ -691,6 +761,11 @@ function openProfileEditor({ required = false } = {}) {
   profileImageUploadBtn.disabled = true;
   profileImageRemoveBtn.hidden = !user.photoURL;
   setProfileImageMessage('');
+  retryPendingProfileImageDeletions(user.uid).then(result => {
+    if (result.remaining) {
+      setProfileImageMessage(`${result.remaining} old image deletion${result.remaining === 1 ? ' is' : 's are'} still pending; BitSecure will retry later.`);
+    }
+  });
   editFullNameInput.value = currentUserProfile?.fullName || user.displayName?.trim() || '';
   editUsernameInput.value = currentUserProfile?.usernameLower || '';
   document.getElementById('editUsernameDialogTitle').textContent = required ? 'Choose your BitSecure username' : 'Edit Profile';
@@ -757,16 +832,24 @@ profileImageUploadBtn.addEventListener('click', async () => {
     await updateProfile(user, { photoURL });
     profilePhotoSaved = true;
     renderProfile(user);
-    await removePreviousStoredProfileImage(previousPhotoURL, user.uid);
+    const cleanup = await removePreviousStoredProfileImage(previousPhotoURL, user.uid);
     pendingProfileImage = null;
     profileImageInput.value = '';
     revokeProfileImagePreview();
     showProfileImagePreview(photoURL);
     profileImageRemoveBtn.hidden = false;
-    setProfileImageMessage('Your profile picture has been updated.', true);
+    setProfileImageMessage(
+      'Your profile picture has been updated.' + (cleanup.remaining ? pendingDeletionMessage(cleanup.remaining) : ''),
+      true
+    );
   } catch (error) {
-    if (uploadedRef && !profilePhotoSaved) await deleteObject(uploadedRef).catch(() => {});
-    setProfileImageMessage(error?.message || 'Unable to upload your picture. Please try again.');
+    let cleanupNote = '';
+    if (uploadedRef && !profilePhotoSaved) {
+      const cleaned = await deleteProfileImageObject(uploadedRef.fullPath, user.uid);
+      const remaining = readPendingProfileImageDeletions(user.uid).length;
+      if (!cleaned && remaining) cleanupNote = pendingDeletionMessage(remaining);
+    }
+    setProfileImageMessage((error?.message || 'Unable to upload your picture. Please try again.') + cleanupNote);
   } finally {
     profileImageUploadBtn.disabled = !pendingProfileImage;
     profileImageChooseBtn.disabled = false;
@@ -785,13 +868,16 @@ profileImageRemoveBtn.addEventListener('click', async () => {
   try {
     await updateProfile(user, { photoURL: null });
     renderProfile(user);
-    await removePreviousStoredProfileImage(previousPhotoURL, user.uid);
+    const cleanup = await removePreviousStoredProfileImage(previousPhotoURL, user.uid);
     pendingProfileImage = null;
     profileImageInput.value = '';
     revokeProfileImagePreview();
     showProfileImagePreview(null);
     profileImageRemoveBtn.hidden = true;
-    setProfileImageMessage('Your profile picture has been removed.', true);
+    setProfileImageMessage(
+      'Your profile picture has been removed.' + (cleanup.remaining ? pendingDeletionMessage(cleanup.remaining) : ''),
+      true
+    );
   } catch (error) {
     setProfileImageMessage(error?.message || 'Unable to remove your picture. Please try again.');
     showProfileImagePreview(user.photoURL || null);
