@@ -278,19 +278,22 @@ export function parseFrame(b) {
         r.f['http.request.method'] = isReq ? first.split(' ')[0] : undefined;
         r.f['http.response.code'] = isRes ? +first.split(' ')[1] : undefined;
         const hdrEnd = txt.indexOf('\r\n\r\n');
+        const headerLines = lines.slice(0, hdrEnd < 0 ? lines.length : txt.slice(0, hdrEnd).split('\r\n').length);
+        let lineOffset = o4 + hl;
+        const httpFields = headerLines.map(line => {
+          const field = { k: line.includes(':') ? line.split(':')[0] : 'Line', v: line.includes(':') ? line.slice(line.indexOf(':') + 1).trim() : line, off: lineOffset, len: line.length };
+          lineOffset += line.length + 2;
+          if (/^Host:/i.test(line)) r.f['http.host'] = field.v;
+          if (/^Content-Type:/i.test(line)) r.f['http.content_type'] = field.v;
+          if (/^User-Agent:/i.test(line)) r.f['http.user_agent'] = field.v;
+          return field;
+        });
         r.layers.push({
           name: 'Hypertext Transfer Protocol',
           summary: first,
           off: o4 + hl,
           len: payload.length,
-          fields: lines
-            .slice(0, hdrEnd < 0 ? lines.length : txt.slice(0, hdrEnd).split('\r\n').length)
-            .map(x => ({
-              k: x.includes(':') ? x.split(':')[0] : 'Line',
-              v: x.includes(':') ? x.slice(x.indexOf(':') + 1).trim() : x,
-              off: o4 + hl,
-              len: payload.length,
-            })),
+          fields: httpFields,
         });
       } else
         r.layers.push({
