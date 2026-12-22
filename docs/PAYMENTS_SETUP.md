@@ -61,13 +61,14 @@ Add these Worker variables:
 | Variable | Value |
 |---|---|
 | `FIREBASE_PROJECT_ID` | `bit-7ce8a` |
+| `FIREBASE_STORAGE_BUCKET` | `bit-7ce8a.firebasestorage.app` (use the exact bucket name shown in Firebase Console → Storage) |
 | `ALLOWED_ORIGINS` | `https://bitsecure-ten.vercel.app` (plus any exact preview/dev origins you intentionally need) |
 
 The Worker accepts `ALLOWED_ORIGIN` as a backwards-compatible single-origin setting. Prefer `ALLOWED_ORIGINS` for a comma-separated allowlist. Do not set it to `*` in production. Add Cloudflare rate-limiting/WAF rules for `/api/create-order` and `/api/verify-payment` to reduce automated order creation and abuse; CORS is not an authorization or rate-limiting control.
 
 ### Firebase service account
 
-Create a dedicated service account in Google Cloud IAM for this project, grant only the Firestore permissions needed to read/write the two payment collections (for example, an appropriately scoped Firestore role), and create a key for the Worker secret. Keep the private key out of GitHub, Vercel frontend variables, and browser code. Rotate/revoke it if exposed.
+Create a dedicated service account in Google Cloud IAM for this project, grant the Firestore permissions needed to read/write the two payment collections (for example, an appropriately scoped Firestore role), and grant **Storage Object Admin** (`roles/storage.objectAdmin`) on the BitSecure Storage bucket so account deletion can remove `users/{uid}/profile/` objects. Create a key for the Worker secret. Keep the private key out of GitHub, Vercel frontend variables, and browser code. Rotate/revoke it if exposed.
 
 Set `FIREBASE_CLIENT_EMAIL` to the service account email and `FIREBASE_PRIVATE_KEY` to the full PEM private key. If the Cloudflare dashboard requires a single-line value, preserve newlines as literal `\\n`; the Worker converts those escaped newlines before importing the key.
 
