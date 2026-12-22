@@ -79,7 +79,7 @@ The helper under `tools/network-agent/` is a separate Python 3.9+ process bound 
 ## Technology
 
 - HTML, CSS, and vanilla JavaScript using native ES modules.
-- Firebase Authentication and Cloud Firestore for account and progress features.
+- Firebase Authentication, Cloud Firestore, and Firebase Storage for account, progress, and public profile-picture features.
 - Browser Web Crypto API for supported cryptography demonstrations.
 - Browser storage for local preferences and cached learning progress.
 - Optional Python 3.9+ local helper for read-only network inventory.
@@ -116,7 +116,8 @@ You can also use VS Code Live Server or `npx serve`.
 3. In **Authentication → Sign-in method**, enable Email/Password and enable Google if Google sign-in is required.
 4. In **Authentication → Settings → Authorized domains**, add the hostnames used for local and deployed versions (hostnames only; no URL paths).
 5. Configure the web app in `js/auth/firebase-client.js`.
-6. Run the site over HTTP(S) and test sign-up, verification, sign-in, password reset/change, Google sign-in (if enabled), and sign-out.
+6. Enable Firebase Storage for the project. Publish the repository's `storage.rules` from **Firebase Console → Storage → Rules**; see [Profile pictures](docs/PROFILE_PICTURES.md).
+7. Run the site over HTTP(S) and test sign-up, verification, sign-in, password reset/change, Google sign-in (if enabled), and sign-out.
 
 ### Cloud Firestore progress
 The main progress document is stored at:
