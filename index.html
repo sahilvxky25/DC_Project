@@ -165,7 +165,7 @@
           <div class="profile-menu" id="profileMenu">
             <button class="btn ghost sm profile-trigger" id="profileBtn" type="button"
               aria-haspopup="true" aria-expanded="false" aria-controls="profileDropdown">
-              <span class="profile-avatar" id="profileAvatar" aria-hidden="true">U</span>
+              <span class="profile-avatar" id="profileAvatar" aria-hidden="true"><img id="profileAvatarImage" alt="" hidden /><span id="profileAvatarFallback">U</span></span>
               <span id="profileTriggerLabel">User Profile</span>
               <span aria-hidden="true">▾</span>
             </button>
@@ -449,6 +449,23 @@
         <form id="editUsernameForm">
           <h2 id="editUsernameDialogTitle">Edit Profile</h2>
           <p class="profile-edit-help">Your full name is shown on your profile. Your unique username identifies you across BitSecure and weekly leaderboards. You can change your username whenever you like. A change is saved only if the new username is available; if someone else already uses it, your current username stays unchanged.</p>
+          <section class="profile-image-editor" aria-labelledby="profileImageHeading">
+            <h3 id="profileImageHeading">Profile Picture</h3>
+            <div class="profile-image-editor-row">
+              <div class="profile-image-preview" aria-label="Profile picture preview">
+                <img id="profileImagePreview" alt="Profile picture preview" hidden />
+                <span id="profileImagePreviewEmpty">No photo</span>
+              </div>
+              <div class="profile-image-actions">
+                <input id="profileImageInput" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+                <button class="btn ghost sm" id="profileImageChooseBtn" type="button">Choose Image</button>
+                <button class="btn sm" id="profileImageUploadBtn" type="button" disabled>Upload Picture</button>
+                <button class="btn ghost sm danger" id="profileImageRemoveBtn" type="button" hidden>Delete Picture</button>
+              </div>
+            </div>
+            <p class="profile-edit-help">Public profile picture · JPG, PNG or WebP · Maximum 2 MB · Cropped to a square.</p>
+            <p class="password-message" id="profileImageMessage" role="status" aria-live="polite"></p>
+          </section>
           <label for="editFullNameInput">Full Name
             <input id="editFullNameInput" type="text" autocomplete="name" minlength="2" maxlength="60" required />
           </label>
