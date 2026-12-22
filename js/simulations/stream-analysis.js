@@ -65,7 +65,8 @@ export function reassembleDirection(segments) {
       gaps += 1;
       output.push(...new Array(Math.min(delta, 65536)).fill(0));
     }
-    const overlap = delta < 0 ? Math.min(segment.bytes.length, -delta) : 0;
+    if (delta < 0 && -delta >= segment.bytes.length) continue;
+    const overlap = delta < 0 ? -delta : 0;
     output.push(...segment.bytes.slice(overlap));
     expected = (segment.seq + segment.bytes.length) >>> 0;
   }
