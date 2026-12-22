@@ -184,6 +184,7 @@ async function deleteFirebaseProfileImages(env,uid) {
   const bucket=encodeURIComponent(firebaseStorageBucket(env));
   const prefix="users/"+uid+"/profile/";
   let pageToken="";
+  const objects=[];
   do {
     const params=new URLSearchParams({prefix,maxResults:"1000",fields:"items(name),nextPageToken"});
     if(pageToken)params.set("pageToken",pageToken);
@@ -192,16 +193,19 @@ async function deleteFirebaseProfileImages(env,uid) {
     const data=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(data.error?.message||"Unable to list profile images from Firebase Storage.");
     for(const item of data.items||[]) {
-      if(typeof item.name!=="string"||!item.name.startsWith(prefix))continue;
-      const deleteUrl="https://storage.googleapis.com/storage/v1/b/"+bucket+"/o/"+encodeURIComponent(item.name);
-      const deletion=await fetch(deleteUrl,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
-      if(!deletion.ok&&deletion.status!==404) {
-        const detail=await deletion.json().catch(()=>({}));
-        throw new Error(detail.error?.message||"Unable to delete a profile image from Firebase Storage.");
-      }
+      if(typeof item.name==="string"&&item.name.startsWith(prefix))objects.push(item.name);
     }
     pageToken=data.nextPageToken||"";
   } while(pageToken);
+  // Finish enumeration before deleting so pagination is not affected by mutations.
+  for(const objectName of objects) {
+    const deleteUrl="https://storage.googleapis.com/storage/v1/b/"+bucket+"/o/"+encodeURIComponent(objectName);
+    const deletion=await fetch(deleteUrl,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
+    if(!deletion.ok&&deletion.status!==404) {
+      const detail=await deletion.json().catch(()=>({}));
+      throw new Error(detail.error?.message||"Unable to delete a profile image from Firebase Storage.");
+    }
+  }
 }
 async function firestoreRequest(env,path,method="GET",body,query="") {
   const token=await firestoreAccessToken(env);
