@@ -36,6 +36,7 @@ const CAP_SCEN = {
   web: 'Loading a web page',
   loss: 'Page load with a retransmission',
   dns: 'A mistyped domain name',
+  ipv6: 'IPv6 DNS lookup',
 };
 
 /**
