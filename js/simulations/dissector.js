@@ -29,6 +29,81 @@ import { flagNames, macStr, PROTO, pseudoHdr } from './packet-builders.js';
  * @param {number[]} b - the frame bytes.
  * @returns {{layers:Array, proto:string, info:string, src:string, dst:string, len:number, checks:Array, f:Object, protos:Set<string>}} where `f` maps Wireshark-style field names (e.g. "tcp.port") to values for the display filter, and `checks` lists each layer's integrity verdict.
  */
+function ipv6Address(bytes, offset) {
+  const groups = Array.from({ length: 8 }, (_, i) => rd16(bytes, offset + i * 2).toString(16));
+  let bestStart = -1, bestLength = 1;
+  for (let i = 0; i < groups.length;) {
+    if (groups[i] !== '0') { i += 1; continue; }
+    let j = i; while (j < groups.length && groups[j] === '0') j += 1;
+    if (j - i > bestLength) { bestStart = i; bestLength = j - i; }
+    i = j;
+  }
+  if (bestStart < 0) return groups.join(':');
+  const left = groups.slice(0, bestStart).join(':');
+  const right = groups.slice(bestStart + bestLength).join(':');
+  return left + '::' + right;
+}
+
+function parseIpv6Frame(b, r) {
+  if (b.length < 14 + 40 + 4) { r.info = 'Truncated IPv6 frame'; return r; }
+  const off = 14, version = b[off] >> 4;
+  if (version !== 6) { r.info = 'Invalid IPv6 version'; return r; }
+  const payloadLength = rd16(b, off + 4);
+  const source = ipv6Address(b, off + 8), destination = ipv6Address(b, off + 24);
+  const flow = ((b[off] & 15) << 16) | (b[off + 1] << 8) | b[off + 2];
+  const trafficClass = ((b[off] & 15) << 4) | (b[off + 1] >> 4);
+  let next = b[off + 6], cursor = off + 40, end = Math.min(b.length - 4, cursor + payloadLength);
+  r.src = source; r.dst = destination; r.proto = 'IPv6'; r.protos.add('ipv6'); r.protos.add('ip');
+  Object.assign(r.f, { 'ip.src': source, 'ip.dst': destination, 'ipv6.src': source, 'ipv6.dst': destination, 'ipv6.hlim': b[off + 7], 'ipv6.nxt': next, 'ipv6.plen': payloadLength, 'frame.len': b.length });
+  r.layers.push({ name: 'Internet Protocol v6', summary: source + ' → ' + destination, off, len: 40, fields: [
+    { k: 'Version', v: version, off, len: 1 }, { k: 'Traffic class', v: trafficClass, off, len: 2 },
+    { k: 'Flow label', v: '0x' + flow.toString(16), off: off + 1, len: 3 },
+    { k: 'Payload length', v: payloadLength, off: off + 4, len: 2 },
+    { k: 'Next header', v: next, off: off + 6, len: 1 }, { k: 'Hop limit', v: b[off + 7], off: off + 7, len: 1 },
+    { k: 'Source', v: source, off: off + 8, len: 16 }, { k: 'Destination', v: destination, off: off + 24, len: 16 },
+  ] });
+  const extNames = { 0: 'Hop-by-Hop Options', 43: 'Routing Header', 44: 'Fragment Header', 60: 'Destination Options', 51: 'Authentication Header' };
+  while (extNames[next] && cursor + 2 <= end) {
+    const old = next; let size;
+    if (old === 44) size = 8; else if (old === 51) size = (b[cursor + 1] + 2) * 4; else size = (b[cursor + 1] + 1) * 8;
+    if (cursor + size > end) break;
+    const following = b[cursor];
+    r.layers.push({ name: extNames[old], summary: size + ' bytes', off: cursor, len: size, fields: [
+      { k: 'Next header', v: following, off: cursor, len: 1 }, { k: 'Header length', v: size, off: cursor + 1, len: 1 },
+    ] });
+    next = following; cursor += size;
+  }
+  const payload = b.slice(cursor, end);
+  if (next === 6 && payload.length >= 20) {
+    const sp = rd16(payload, 0), dp = rd16(payload, 2), seq = rd32(payload, 4), ack = rd32(payload, 8);
+    const headerLength = (payload[12] >> 4) * 4, flags = payload[13], win = rd16(payload, 14);
+    if (headerLength < 20 || headerLength > payload.length) { r.info = 'Malformed TCP header'; return r; }
+    const data = payload.slice(headerLength), names = flagNames(flags);
+    r.protos.add('tcp'); Object.assign(r.f, { 'tcp.srcport': sp, 'tcp.dstport': dp, 'tcp.port': [sp, dp], 'tcp.seq': seq, 'tcp.ack': ack, 'tcp.len': data.length, 'tcp.flags.syn': !!(flags & 2), 'tcp.flags.ack': !!(flags & 16), 'tcp.flags.fin': !!(flags & 1), 'tcp.flags.rst': !!(flags & 4) });
+    r.layers.push({ name: 'Transmission Control Protocol', summary: sp + ' → ' + dp + ' [' + names.join(', ') + ']', off: cursor, len: headerLength, fields: [
+      { k: 'Source port', v: sp, off: cursor, len: 2 }, { k: 'Destination port', v: dp, off: cursor + 2, len: 2 },
+      { k: 'Sequence number', v: seq, off: cursor + 4, len: 4 }, { k: 'Acknowledgment number', v: ack, off: cursor + 8, len: 4 },
+      { k: 'Header length', v: headerLength + ' bytes', off: cursor + 12, len: 1 }, { k: 'Flags', v: names.join(', '), off: cursor + 13, len: 1 },
+      { k: 'Window', v: win, off: cursor + 14, len: 2 }, { k: 'Checksum', v: '0x' + rd16(payload, 16).toString(16).padStart(4, '0'), off: cursor + 16, len: 2 },
+    ] });
+    r.proto = 'TCP'; r.info = sp + ' → ' + dp + ' [' + names.join(', ') + '] Seq=' + seq + ' Ack=' + ack + ' Len=' + data.length;
+    r.seqKey = source + '>' + destination + ':' + sp + '>' + dp + ':' + seq + ':' + data.length;
+    if (data.length) r.layers.push({ name: 'Payload', summary: data.length + ' bytes', off: cursor + headerLength, len: data.length, fields: [{ k: 'Data', v: hexs(data.slice(0, 24)), off: cursor + headerLength, len: data.length }] });
+  } else if (next === 17 && payload.length >= 8) {
+    const sp = rd16(payload, 0), dp = rd16(payload, 2), length = rd16(payload, 4), data = payload.slice(8, Math.min(payload.length, length));
+    r.protos.add('udp'); Object.assign(r.f, { 'udp.srcport': sp, 'udp.dstport': dp, 'udp.port': [sp, dp] });
+    r.layers.push({ name: 'User Datagram Protocol', summary: sp + ' → ' + dp, off: cursor, len: 8, fields: [
+      { k: 'Source port', v: sp, off: cursor, len: 2 }, { k: 'Destination port', v: dp, off: cursor + 2, len: 2 },
+      { k: 'Length', v: length, off: cursor + 4, len: 2 }, { k: 'Checksum', v: '0x' + rd16(payload, 6).toString(16).padStart(4, '0'), off: cursor + 6, len: 2 },
+    ] });
+    r.proto = 'UDP'; r.info = sp + ' → ' + dp + ' Len=' + data.length;
+    if (sp === 53 || dp === 53) { const dns = parseDns(data, cursor + 8); r.protos.add('dns'); r.proto = 'DNS'; r.f['dns.qry.name'] = dns.qname; r.f['dns.flags.rcode'] = dns.rcode; r.layers.push({ name: 'Domain Name System', summary: dns.qr ? 'response' : 'query', off: cursor + 8, len: data.length, fields: dns.fields }); r.info = (dns.qr ? 'Standard query response ' : 'Standard query ') + dns.qname; }
+  } else if (next === 58 && payload.length >= 4) {
+    const type = payload[0], code = payload[1]; r.protos.add('icmpv6'); r.proto = 'ICMPv6'; r.info = 'Type=' + type + ' Code=' + code;
+    r.layers.push({ name: 'Internet Control Message Protocol v6', summary: r.info, off: cursor, len: payload.length, fields: [{ k: 'Type', v: type, off: cursor, len: 1 }, { k: 'Code', v: code, off: cursor + 1, len: 1 }, { k: 'Checksum', v: '0x' + rd16(payload, 2).toString(16), off: cursor + 2, len: 2 }] });
+  } else { r.info = 'IPv6 next header ' + next; }
+  return r;
+}
 export function parseFrame(b) {
   const r = {
     layers: [],
@@ -76,7 +151,7 @@ export function parseFrame(b) {
       },
     ],
   });
-  if (type !== 0x0800 || n < 14 + 20 + 4) {
+  if (type === 0x86dd) return parseIpv6Frame(b, r);\n  if (type !== 0x0800 || n < 14 + 20 + 4) {
     r.info = 'Ethernet type 0x' + type.toString(16);
     return r;
   }
