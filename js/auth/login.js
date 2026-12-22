@@ -1128,7 +1128,11 @@ deleteAccountForm.addEventListener('submit', async event => {
     }
     const uid = user.uid;
     deactivateProgressUser();
-    try { localStorage.removeItem(`dcl.v2.user.${uid}`); } catch {}
+    try {
+      localStorage.removeItem(`dcl.v2.user.${uid}`);
+      localStorage.removeItem(pendingProfileImageDeletionKey(uid));
+      pendingProfileImageDeletions.clear();
+    } catch {}
     // Leave unrelated session and guest-mode state untouched.
     deleteAccountDialog.close();
     authScreenRequested = false;
