@@ -357,6 +357,14 @@ export function parseFrame(b) {
         ? `Standard query response 0x${d.id.toString(16)} ${d.qtype} ${d.qname}${d.rcode ? ' No such name' : ' ' + d.answers.map(a => a.v).join(', ')}`
         : `Standard query 0x${d.id.toString(16)} ${d.qtype} ${d.qname}`;
     }
+  } else if (proto === 1 && l4.length >= 4) {
+    const type = l4[0], code = l4[1];
+    r.protos.add('icmp'); r.proto = 'ICMP'; r.info = 'Type=' + type + ' Code=' + code;
+    Object.assign(r.f, { 'icmp.type': type, 'icmp.code': code });
+    r.layers.push({ name: 'Internet Control Message Protocol', summary: r.info, off: o4, len: l4.length, fields: [
+      { k: 'Type', v: type, off: o4, len: 1 }, { k: 'Code', v: code, off: o4 + 1, len: 1 },
+      { k: 'Checksum', v: '0x' + rd16(l4, 2).toString(16).padStart(4, '0'), off: o4 + 2, len: 2 },
+    ] });
   }
   return r;
 }
