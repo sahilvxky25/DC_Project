@@ -151,7 +151,8 @@ export function parseFrame(b) {
       },
     ],
   });
-  if (type === 0x86dd) return parseIpv6Frame(b, r);\n  if (type !== 0x0800 || n < 14 + 20 + 4) {
+  if (type === 0x86dd) return parseIpv6Frame(b, r);
+  if (type !== 0x0800 || n < 14 + 20 + 4) {
     r.info = 'Ethernet type 0x' + type.toString(16);
     return r;
   }
