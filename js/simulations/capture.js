@@ -81,7 +81,7 @@ export function buildCapture(kind = 'web') {
   };
   if (kind === 'ipv6') {
     const client6 = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
-    const dns6 = [0x20, 0x01, 0x48, 0x60, 0x48, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x88];
+    const dns6 = [0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0x88];
     const word = value => [(value >> 8) & 255, value & 255];
     const udp6 = (src, dst, sp, dp, data) => {
       const length = 8 + data.length;
