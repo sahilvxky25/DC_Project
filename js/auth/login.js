@@ -39,7 +39,6 @@ const profileDropdown = document.getElementById('profileDropdown');
 const profileName = document.getElementById('profileName');
 const profileUsername = document.getElementById('profileUsername');
 const profileEmail = document.getElementById('profileEmail');
-const profileAvatar = document.getElementById('profileAvatar');
 const profileAvatarImage = document.getElementById('profileAvatarImage');
 const profileAvatarFallback = document.getElementById('profileAvatarFallback');
 const profileImageInput = document.getElementById('profileImageInput');
@@ -744,6 +743,7 @@ profileImageUploadBtn.addEventListener('click', async () => {
   profileImageRemoveBtn.disabled = true;
   setProfileImageMessage('Preparing and uploading your picture...');
   let uploadedRef = null;
+  let profilePhotoSaved = false;
   try {
     const imageBlob = await makeSquareProfileImage(pendingProfileImage);
     const objectPath = `users/${user.uid}/profile/avatar-${Date.now()}.webp`;
@@ -754,12 +754,8 @@ profileImageUploadBtn.addEventListener('click', async () => {
     });
     const photoURL = await getDownloadURL(uploadedRef);
     const previousPhotoURL = user.photoURL;
-    try {
-      await updateProfile(user, { photoURL });
-    } catch (error) {
-      await deleteObject(uploadedRef).catch(() => {});
-      throw error;
-    }
+    await updateProfile(user, { photoURL });
+    profilePhotoSaved = true;
     renderProfile(user);
     await removePreviousStoredProfileImage(previousPhotoURL, user.uid);
     pendingProfileImage = null;
@@ -769,6 +765,7 @@ profileImageUploadBtn.addEventListener('click', async () => {
     profileImageRemoveBtn.hidden = false;
     setProfileImageMessage('Your profile picture has been updated.', true);
   } catch (error) {
+    if (uploadedRef && !profilePhotoSaved) await deleteObject(uploadedRef).catch(() => {});
     setProfileImageMessage(error?.message || 'Unable to upload your picture. Please try again.');
   } finally {
     profileImageUploadBtn.disabled = !pendingProfileImage;
@@ -811,6 +808,12 @@ editUsernameBtn.addEventListener('click', () => {
 
 editUsernameDialog.addEventListener('cancel', event => {
   if (usernameSetupRequired) event.preventDefault();
+});
+
+editUsernameDialog.addEventListener('close', () => {
+  pendingProfileImage = null;
+  profileImageInput.value = '';
+  revokeProfileImagePreview();
 });
 
 cancelUsernameChange.addEventListener('click', () => {
