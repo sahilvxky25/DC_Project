@@ -206,7 +206,7 @@ regMod({
         const rebuilt = reassembleDirection(segments);
         if (!rebuilt.bytes.length) return '';
         const label = direction === 0 ? stream.endpoints[0] + ' → ' + stream.endpoints[1] : stream.endpoints[1] + ' → ' + stream.endpoints[0];
-        const text = dec.decode(new Uint8Array(rebuilt.bytes));
+        const text = dec.decode(new Uint8Array(rebuilt.bytes)).replace(/\0+/g, '\n[missing TCP sequence range]\n');
         return '<h4>' + esc(label) + '</h4><p class="hint">' + segments.length + ' data segments' + (rebuilt.gaps ? ' · ' + rebuilt.gaps + ' sequence gap(s)' : '') + '</p><pre class="http ' + (direction === 0 ? 'req' : 'res') + '">' + esc(text) + '</pre>';
       }).join('');
       $('#cfol', root).innerHTML = panel('TCP stream · ' + stream.key, '<p class="hint">Bidirectional TCP payload reconstruction, ordered by sequence number. Identical retransmitted starting sequence numbers are deduplicated; missing sequence ranges are marked as gaps.</p>' + out);
