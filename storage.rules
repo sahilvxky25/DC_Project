@@ -1,0 +1,24 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Profile pictures are intentionally public so learner cards and social features
+    // can display them. Only the owner may upload, replace, or delete their image.
+    match /users/{userId}/profile/{fileName} {
+      function isProfileImageName() {
+        return fileName.matches('avatar-[0-9]+\\.webp');
+      }
+
+      allow read: if true;
+
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && isProfileImageName()
+        && request.resource.size <= 2 * 1024 * 1024
+        && request.resource.contentType == 'image/webp';
+
+      allow delete: if request.auth != null
+        && request.auth.uid == userId
+        && isProfileImageName();
+    }
+  }
+}
