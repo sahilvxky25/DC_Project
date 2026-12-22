@@ -1,8 +1,9 @@
 /* Real email/password authentication through Firebase Auth. */
-import { auth } from './firebase-client.js';
+import { auth, storage } from './firebase-client.js';
 import { claimUsername, getUserProfile, validateUsername } from './username-service.js';
 import { RAZORPAY_API_BASE_URL } from '../app/support-config.js';
 import { activateGuestProgress, activateProgressForUser, deactivateProgressUser, flushProgressSync } from '../core/storage.js';
+import { ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-storage.js';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
@@ -39,6 +40,15 @@ const profileName = document.getElementById('profileName');
 const profileUsername = document.getElementById('profileUsername');
 const profileEmail = document.getElementById('profileEmail');
 const profileAvatar = document.getElementById('profileAvatar');
+const profileAvatarImage = document.getElementById('profileAvatarImage');
+const profileAvatarFallback = document.getElementById('profileAvatarFallback');
+const profileImageInput = document.getElementById('profileImageInput');
+const profileImagePreview = document.getElementById('profileImagePreview');
+const profileImagePreviewEmpty = document.getElementById('profileImagePreviewEmpty');
+const profileImageChooseBtn = document.getElementById('profileImageChooseBtn');
+const profileImageUploadBtn = document.getElementById('profileImageUploadBtn');
+const profileImageRemoveBtn = document.getElementById('profileImageRemoveBtn');
+const profileImageMessage = document.getElementById('profileImageMessage');
 const profileTriggerLabel = document.getElementById('profileTriggerLabel');
 const profileAccessNote = document.getElementById('profileAccessNote');
 const profileSignInBtn = document.getElementById('profileSignInBtn');
@@ -116,6 +126,8 @@ let authMode = 'signin';
 let authScreenRequested = false;
 let currentUserProfile = null;
 let usernameSetupRequired = false;
+let pendingProfileImage = null;
+let profileImagePreviewUrl = null;
 
 const authLoading = document.getElementById('auth-loading');
 const authLoadingTitle = document.getElementById('auth-loading-title');
@@ -158,12 +170,30 @@ function openProfileMenu({ focus = 'none' } = {}) {
   if (focus === 'last') items.at(-1)?.focus();
 }
 
+function renderProfileAvatar(photoURL, fallback) {
+  profileAvatarFallback.textContent = fallback || 'U';
+  profileAvatarImage.onerror = () => {
+    profileAvatarImage.hidden = true;
+    profileAvatarImage.removeAttribute('src');
+    profileAvatarFallback.hidden = false;
+  };
+  if (photoURL) {
+    profileAvatarImage.src = photoURL;
+    profileAvatarImage.hidden = false;
+    profileAvatarFallback.hidden = true;
+  } else {
+    profileAvatarImage.hidden = true;
+    profileAvatarImage.removeAttribute('src');
+    profileAvatarFallback.hidden = false;
+  }
+}
+
 function renderProfile(user) {
   const name = currentUserProfile?.fullName || user.displayName?.trim() || user.email?.split('@')[0] || 'User';
   profileName.textContent = name;
   profileUsername.textContent = currentUserProfile?.usernameLower ? `@${currentUserProfile.usernameLower}` : 'Username setup required';
   profileEmail.textContent = user.email || '';
-  profileAvatar.textContent = name.charAt(0).toUpperCase();
+  renderProfileAvatar(user.photoURL, name.charAt(0).toUpperCase());
   profileTriggerLabel.textContent = 'User Profile';
   profileAccessNote.hidden = true;
   profileSignInBtn.hidden = true;
@@ -180,7 +210,7 @@ function renderGuestProfile() {
   profileName.textContent = 'Guest Mode';
   profileUsername.textContent = '';
   profileEmail.textContent = 'Progress is saved on this device.';
-  profileAvatar.textContent = 'G';
+  renderProfileAvatar(null, 'G');
   profileTriggerLabel.textContent = 'Guest Mode';
   profileAccessNote.hidden = false;
   profileSignInBtn.hidden = false;
@@ -572,11 +602,96 @@ document.querySelectorAll('.password-visibility-btn[data-password-target]').forE
   });
 });
 
+function revokeProfileImagePreview() {
+  if (profileImagePreviewUrl) URL.revokeObjectURL(profileImagePreviewUrl);
+  profileImagePreviewUrl = null;
+}
+
+function showProfileImagePreview(url) {
+  if (url) {
+    profileImagePreview.src = url;
+    profileImagePreview.hidden = false;
+    profileImagePreviewEmpty.hidden = true;
+  } else {
+    profileImagePreview.removeAttribute('src');
+    profileImagePreview.hidden = true;
+    profileImagePreviewEmpty.hidden = false;
+  }
+}
+
+function setProfileImageMessage(message, success = false) {
+  profileImageMessage.textContent = message;
+  profileImageMessage.classList.toggle('is-success', success);
+}
+
+function storagePathFromPhotoURL(photoURL, uid) {
+  if (!photoURL) return null;
+  try {
+    const parsed = new URL(photoURL);
+    if (parsed.hostname !== 'firebasestorage.googleapis.com') return null;
+    const encodedPath = parsed.pathname.match(/\/o\/(.+)$/)?.[1];
+    if (!encodedPath) return null;
+    const objectPath = decodeURIComponent(encodedPath);
+    return objectPath.startsWith(`users/${uid}/profile/avatar-`) && objectPath.endsWith('.webp')
+      ? objectPath
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function makeSquareProfileImage(file) {
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+  if (!allowedTypes.includes(file.type)) throw new Error('Choose a JPG, PNG or WebP image.');
+  if (file.size > 2 * 1024 * 1024) throw new Error('The image must be 2 MB or smaller.');
+
+  const bitmap = await createImageBitmap(file);
+  try {
+    if (!bitmap.width || !bitmap.height || bitmap.width * bitmap.height > 40000000) {
+      throw new Error('The image dimensions are too large. Choose a smaller image.');
+    }
+    const side = Math.min(bitmap.width, bitmap.height);
+    const left = Math.floor((bitmap.width - side) / 2);
+    const top = Math.floor((bitmap.height - side) / 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Your browser could not prepare this image.');
+    context.drawImage(bitmap, left, top, side, side, 0, 0, 512, 512);
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob(result => result ? resolve(result) : reject(new Error('Unable to process this image.')), 'image/webp', 0.88);
+    });
+    if (blob.size > 2 * 1024 * 1024) throw new Error('The processed image is too large. Choose another image.');
+    return blob;
+  } finally {
+    bitmap.close?.();
+  }
+}
+
+async function removePreviousStoredProfileImage(photoURL, uid) {
+  const oldPath = storagePathFromPhotoURL(photoURL, uid);
+  if (!oldPath) return;
+  try {
+    await deleteObject(storageRef(storage, oldPath));
+  } catch (error) {
+    // The profile URL has already changed; a cleanup failure must not undo the user's update.
+    console.warn('The previous profile image could not be removed from Storage:', error);
+  }
+}
+
 function openProfileEditor({ required = false } = {}) {
   const user = auth.currentUser;
   if (!user) return;
   usernameSetupRequired = required;
   editUsernameForm.reset();
+  pendingProfileImage = null;
+  revokeProfileImagePreview();
+  profileImageInput.value = '';
+  showProfileImagePreview(user.photoURL || null);
+  profileImageUploadBtn.disabled = true;
+  profileImageRemoveBtn.hidden = !user.photoURL;
+  setProfileImageMessage('');
   editFullNameInput.value = currentUserProfile?.fullName || user.displayName?.trim() || '';
   editUsernameInput.value = currentUserProfile?.usernameLower || '';
   document.getElementById('editUsernameDialogTitle').textContent = required ? 'Choose your BitSecure username' : 'Edit Profile';
@@ -589,6 +704,105 @@ function openProfileEditor({ required = false } = {}) {
   if (!editUsernameDialog.open) editUsernameDialog.showModal();
   editUsernameInput.focus();
 }
+
+profileImageChooseBtn.addEventListener('click', () => profileImageInput.click());
+
+profileImageInput.addEventListener('change', () => {
+  const file = profileImageInput.files?.[0];
+  pendingProfileImage = null;
+  profileImageUploadBtn.disabled = true;
+  revokeProfileImagePreview();
+  if (!file) {
+    showProfileImagePreview(auth.currentUser?.photoURL || null);
+    setProfileImageMessage('');
+    return;
+  }
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    profileImageInput.value = '';
+    showProfileImagePreview(auth.currentUser?.photoURL || null);
+    setProfileImageMessage('Choose a JPG, PNG or WebP image.');
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    profileImageInput.value = '';
+    showProfileImagePreview(auth.currentUser?.photoURL || null);
+    setProfileImageMessage('The image must be 2 MB or smaller.');
+    return;
+  }
+  pendingProfileImage = file;
+  profileImagePreviewUrl = URL.createObjectURL(file);
+  showProfileImagePreview(profileImagePreviewUrl);
+  profileImageUploadBtn.disabled = false;
+  setProfileImageMessage('Preview ready. Upload to publish your new picture.');
+});
+
+profileImageUploadBtn.addEventListener('click', async () => {
+  const user = auth.currentUser;
+  if (!user?.emailVerified || !pendingProfileImage) return;
+  profileImageUploadBtn.disabled = true;
+  profileImageChooseBtn.disabled = true;
+  profileImageRemoveBtn.disabled = true;
+  setProfileImageMessage('Preparing and uploading your picture...');
+  let uploadedRef = null;
+  try {
+    const imageBlob = await makeSquareProfileImage(pendingProfileImage);
+    const objectPath = `users/${user.uid}/profile/avatar-${Date.now()}.webp`;
+    uploadedRef = storageRef(storage, objectPath);
+    await uploadBytes(uploadedRef, imageBlob, {
+      contentType: 'image/webp',
+      cacheControl: 'public,max-age=3600'
+    });
+    const photoURL = await getDownloadURL(uploadedRef);
+    const previousPhotoURL = user.photoURL;
+    try {
+      await updateProfile(user, { photoURL });
+    } catch (error) {
+      await deleteObject(uploadedRef).catch(() => {});
+      throw error;
+    }
+    renderProfile(user);
+    await removePreviousStoredProfileImage(previousPhotoURL, user.uid);
+    pendingProfileImage = null;
+    profileImageInput.value = '';
+    revokeProfileImagePreview();
+    showProfileImagePreview(photoURL);
+    profileImageRemoveBtn.hidden = false;
+    setProfileImageMessage('Your profile picture has been updated.', true);
+  } catch (error) {
+    setProfileImageMessage(error?.message || 'Unable to upload your picture. Please try again.');
+  } finally {
+    profileImageUploadBtn.disabled = !pendingProfileImage;
+    profileImageChooseBtn.disabled = false;
+    profileImageRemoveBtn.disabled = false;
+  }
+});
+
+profileImageRemoveBtn.addEventListener('click', async () => {
+  const user = auth.currentUser;
+  if (!user?.emailVerified || !user.photoURL) return;
+  profileImageRemoveBtn.disabled = true;
+  profileImageChooseBtn.disabled = true;
+  profileImageUploadBtn.disabled = true;
+  setProfileImageMessage('Removing your profile picture...');
+  const previousPhotoURL = user.photoURL;
+  try {
+    await updateProfile(user, { photoURL: null });
+    renderProfile(user);
+    await removePreviousStoredProfileImage(previousPhotoURL, user.uid);
+    pendingProfileImage = null;
+    profileImageInput.value = '';
+    revokeProfileImagePreview();
+    showProfileImagePreview(null);
+    profileImageRemoveBtn.hidden = true;
+    setProfileImageMessage('Your profile picture has been removed.', true);
+  } catch (error) {
+    setProfileImageMessage(error?.message || 'Unable to remove your picture. Please try again.');
+    showProfileImagePreview(user.photoURL || null);
+  } finally {
+    profileImageRemoveBtn.disabled = false;
+    profileImageChooseBtn.disabled = false;
+  }
+});
 
 editUsernameBtn.addEventListener('click', () => {
   closeProfileMenu();
