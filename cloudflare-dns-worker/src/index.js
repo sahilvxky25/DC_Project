@@ -163,7 +163,7 @@ async function firestoreAccessToken(env) {
   if(!env.FIREBASE_CLIENT_EMAIL||!env.FIREBASE_PRIVATE_KEY)throw new Error("Firebase service account secrets are not configured.");
   const now=Math.floor(Date.now()/1000);
   const header=b64url(JSON.stringify({alg:"RS256",typ:"JWT"}));
-  const claims=b64url(JSON.stringify({iss:env.FIREBASE_CLIENT_EMAIL,scope:"https://www.googleapis.com/auth/datastore",aud:TOKEN_ENDPOINT,iat:now,exp:now+3600}));
+  const claims=b64url(JSON.stringify({iss:env.FIREBASE_CLIENT_EMAIL,scope:"https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write",aud:TOKEN_ENDPOINT,iat:now,exp:now+3600}));
   const unsigned=header+"."+claims;
   const pem=env.FIREBASE_PRIVATE_KEY.replace(/\\n/g,"\n").replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g,"");
   const binary=atob(pem);const der=Uint8Array.from(binary,c=>c.charCodeAt(0));
@@ -174,6 +174,34 @@ async function firestoreAccessToken(env) {
   const data=await response.json().catch(()=>({}));
   if(!response.ok||!data.access_token)throw new Error("Unable to obtain Firebase service access token.");
   return data.access_token;
+}
+function firebaseStorageBucket(env) {
+  return env.FIREBASE_STORAGE_BUCKET || (projectId(env) + ".firebasestorage.app");
+}
+async function deleteFirebaseProfileImages(env,uid) {
+  if(!/^[A-Za-z0-9_-]{1,128}$/.test(String(uid||"")))throw new Error("Invalid account identifier for profile-image cleanup.");
+  const token=await firestoreAccessToken(env);
+  const bucket=encodeURIComponent(firebaseStorageBucket(env));
+  const prefix="users/"+uid+"/profile/";
+  let pageToken="";
+  do {
+    const params=new URLSearchParams({prefix,maxResults:"1000",fields:"items(name),nextPageToken"});
+    if(pageToken)params.set("pageToken",pageToken);
+    const listUrl="https://storage.googleapis.com/storage/v1/b/"+bucket+"/o?"+params;
+    const response=await fetch(listUrl,{headers:{Authorization:"Bearer "+token}});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error?.message||"Unable to list profile images from Firebase Storage.");
+    for(const item of data.items||[]) {
+      if(typeof item.name!=="string"||!item.name.startsWith(prefix))continue;
+      const deleteUrl="https://storage.googleapis.com/storage/v1/b/"+bucket+"/o/"+encodeURIComponent(item.name);
+      const deletion=await fetch(deleteUrl,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
+      if(!deletion.ok&&deletion.status!==404) {
+        const detail=await deletion.json().catch(()=>({}));
+        throw new Error(detail.error?.message||"Unable to delete a profile image from Firebase Storage.");
+      }
+    }
+    pageToken=data.nextPageToken||"";
+  } while(pageToken);
 }
 async function firestoreRequest(env,path,method="GET",body,query="") {
   const token=await firestoreAccessToken(env);
@@ -365,6 +393,9 @@ async function deleteAccount(request,env,headers) {
     return jsonResponse({error:"Unable to verify your Firebase session. Please retry."},502,headers);
   }
   try {
+    // Delete Storage objects before removing Firestore/Auth ownership. If Storage
+    // cleanup fails, keep the Firebase account active so the user can retry safely.
+    await deleteFirebaseProfileImages(env,identity.localId);
     await removeLeagueMemberships(env,identity.localId);
     await anonymizeContributions(env,identity.localId,identity.email||"");
     await releaseUsernameReservation(env,identity.localId);
