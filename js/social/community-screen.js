@@ -104,14 +104,14 @@ export function renderCommunity(root, mode = 'discover', username = '') {
       const [counts, following] = await Promise.all([getFollowCounts(profile.uid), isFollowing(profile.uid)]);
       if (disposed) return;
       const badges = (profile.achievements || []).map(item => `<span class="social-badge" title="${esc(item.name)}">${esc(item.icon)} ${esc(item.name)}</span>`).join('') || '<p class="social-muted">No badges unlocked yet.</p>';
-      const modules = (profile.completedModules || []).map(esc).join(', ') || 'No completed modules shared yet.';
+      const modules = (profile.completedModules || []).map(item => esc(typeof item === 'string' ? item : (item.title || item.id || 'Module'))).join(', ') || 'No completed modules shared yet.';
       content.innerHTML = `
         <a class="social-back" href="#/community">← Back to community</a>
         <div class="social-profile-head"><div class="social-avatar large">${esc((profile.fullName || profile.username).slice(0, 1).toUpperCase())}</div><div><h2>${esc(profile.fullName || profile.username)}</h2><p>@${esc(profile.username)}</p></div>${profile.uid === uid ? '<span class="social-you">You</span>' : `<button class="btn social-follow-btn" id="social-profile-follow" type="button" data-follow-uid="${esc(profile.uid)}" data-following="${following ? 'true' : 'false'}">${following ? 'Following' : 'Follow'}</button>`}</div>
         <div class="social-stat-grid"><div><strong>${Number(profile.xp) || 0}</strong><span>Total XP</span></div><div><strong>Lv ${Number(profile.level) || 1}</strong><span>${esc(profile.levelTitle || 'Learner')}</span></div><div><strong>${counts.followers}</strong><span>Followers</span></div><div><strong>${counts.following}</strong><span>Following</span></div></div>
         <section class="social-profile-section"><h3>Achievements and badges</h3><div class="social-badges">${badges}</div></section>
         <section class="social-profile-section"><h3>Completed modules</h3><p>${modules}</p></section>
-        <section class="social-profile-section"><h3>Weekly league</h3><p>${profile.leagueTier ? `${esc(profile.leagueTier)} · Rank #${Number(profile.leagueRank) || '—'}` : 'No active weekly league ranking shared yet.'}</p></section>
+        <section class="social-profile-section"><h3>Weekly league</h3><p>${profile.leagueTier ? `${esc(profile.leagueTier)} · Rank #${Number(profile.leagueRank) || '—'} · ${Number(profile.weeklyXp) || 0} weekly XP` : 'No active weekly league ranking shared yet.'}</p></section>
         <section class="social-profile-section"><h3>Learning streak</h3><p>🔥 ${Number(profile.streak) || 0} days</p></section>`;
       wireFollowButtons();
     } catch (error) { content.innerHTML = `<p class="social-error">${esc(error.message || 'Could not load this profile.')}</p>`; }
