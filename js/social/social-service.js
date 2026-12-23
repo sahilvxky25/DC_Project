@@ -75,9 +75,8 @@ export async function publishMyPublicProfile() {
     const current = await tx.get(ref);
     if (current.exists()) {
       const old = current.data();
-      const comparable = { ...publicData, updatedAt: null };
-      const previous = { ...old, updatedAt: null };
-      if (JSON.stringify(comparable) === JSON.stringify(previous)) return;
+      const fields = ['uid', 'username', 'fullName', 'xp', 'level', 'levelTitle', 'achievements', 'completedModules', 'leagueTier', 'leagueRank', 'leagueWeekId', 'weeklyXp', 'streak'];
+      if (JSON.stringify(fields.map(key => publicData[key])) === JSON.stringify(fields.map(key => old[key]))) return;
     }
     tx.set(ref, publicData, { merge: true });
   });
