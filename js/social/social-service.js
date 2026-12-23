@@ -59,6 +59,7 @@ export async function publishMyPublicProfile() {
   const publicData = {
     uid: user.uid,
     username: String(identity.usernameLower).toLowerCase(),
+    usernameLower: String(identity.usernameLower).toLowerCase(),
     fullName: String(identity.fullName || user.displayName || 'BitSecure learner').slice(0, 60),
     xp: totalXp,
     level: level.n,
