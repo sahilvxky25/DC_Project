@@ -166,6 +166,25 @@ function mergeProgress(localValue, cloudValue, localTime = 0, cloudTime = 0) {
 
 let activeUid = null;
 let activationToken = 0;
+
+/**
+ * Capture an immutable progress snapshot and its activation generation for account-scoped
+ * asynchronous publications. The generation changes on every account/guest activation,
+ * including A -> B -> A transitions.
+ */
+export function captureProgressSession() {
+  const token = activationToken;
+  const uid = activeUid;
+  const progress = typeof structuredClone === 'function'
+    ? structuredClone(P)
+    : JSON.parse(JSON.stringify(P));
+  return Object.freeze({ uid, token, progress });
+}
+
+export function isProgressSessionCurrent(session) {
+  return Boolean(session && session.uid && activeUid === session.uid && activationToken === session.token);
+}
+
 let cloudReady = false;
 let syncTimer = null;
 let writeQueue = Promise.resolve();
