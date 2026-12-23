@@ -37,7 +37,8 @@ service cloud.firestore {
         ])
         && data.uid is string
         && data.username is string
-        && data.username.matches('^[a-z0-9_]{3,20}
+        && data.username.matches('^[a-z0-9_]{3,20}$')
+        && data.usernameLower == data.username
         && data.fullName is string
         && data.fullName.size() >= 2
         && data.fullName.size() <= 60
