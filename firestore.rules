@@ -33,7 +33,33 @@ service cloud.firestore {
         ])
         && data.uid is string
         && data.username is string
-        && data.username.matches('^[a-z0-9_]{3,20}    match /users/{userId} {
+        && data.username.matches('^[a-z0-9_]{3,20}$')
+        && data.fullName is string
+        && data.fullName.size() >= 2
+        && data.fullName.size() <= 60
+        && data.xp is number && data.xp >= 0
+        && data.level is number && data.level >= 1
+        && data.levelTitle is string
+        && data.achievements is list
+        && data.completedModules is list
+        && data.leagueTier is string
+        && data.leagueRank is number && data.leagueRank >= 0
+        && data.leagueWeekId is string
+        && data.weeklyXp is number && data.weeklyXp >= 0
+        && data.streak is number && data.streak >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    // Signed-in users can view the deliberately limited public profile projection.
+    match /publicProfiles/{userId} {
+      allow read: if request.auth != null;
+      allow create, update: if signedInAs(userId)
+        && validPublicProfile(request.resource.data)
+        && request.resource.data.uid == userId;
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
       allow read: if signedInAs(userId);
       allow create, update: if signedInAs(userId)
         && validIdentity(request.resource.data)
