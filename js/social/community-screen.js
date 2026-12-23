@@ -4,7 +4,7 @@ import { $, esc } from '../core/utils.js';
 import {
   getBlockedLearners, getFollowCounts, getFollowingActivity, getLeaderboard, getNotifications,
   getPublicProfile, getRelationshipList, isFollowing, markNotificationRead,
-  publishMyPublicProfile, reportLearner, searchLearners, setBlocked, setFollowing
+  publishMyPublicProfile, reportLearner, searchLearners, setBlocked, setFollowing, updateMyProfileBio
 } from './social-service.js';
 
 const fmtDate = value => {
@@ -163,10 +163,18 @@ export function renderCommunity(root, mode = 'discover', username = '') {
       <div class="social-stat-grid"><div><strong>${xp}</strong><span>Total XP</span></div><div><strong>Lv ${Number(profile.level)||1}</strong><span>${esc(profile.levelTitle || 'Learner')}</span></div><div><strong>${counts.followers}</strong><span>Followers</span></div><div><strong>${counts.following}</strong><span>Following</span></div></div>
       <section class="social-profile-section"><h3>Level progress</h3><div class="social-progress-track"><span style="width:${into / 150 * 100}%"></span></div><p>${into} / 150 XP toward the next level</p></section>
       <section class="social-profile-section"><h3>Profile overview</h3><p>Profile information completeness: ${completeness}%</p><div class="social-progress-track"><span style="width:${completeness}%"></span></div><p>🔥 ${Number(profile.streak)||0} day learning streak · ${(profile.achievements||[]).length} badges · ${(profile.completedModules||[]).length} completed modules</p></section>
+      <section class="social-profile-section"><h3>About</h3><p>${esc(profile.bio || 'This learner has not added an introduction yet.')}</p>${ownProfile ? '<form id="social-bio-form" class="social-report-form"><label for="social-bio">Edit your introduction</label><textarea id="social-bio" maxlength="160" rows="3" placeholder="Tell the community a little about your learning goals…">' + esc(profile.bio || '') + '</textarea><small>Up to 160 characters. This text is public to verified learners.</small><button class="btn" type="submit">Save introduction</button></form>' : ''}</section>
       <section class="social-profile-section"><h3>Achievement showcase</h3><div class="social-badges">${badges}</div></section>
       <section class="social-profile-section"><h3>Recently completed modules</h3>${modules.length ? '<ul class="social-module-list">' + modules.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '<p>No completed modules shared yet.</p>'}</section>
       <section class="social-profile-section"><h3>Weekly league</h3><p>${profile.leagueTier ? esc(profile.leagueTier) + ' · Rank #' + (Number(profile.leagueRank)||'—') + ' · ' + (Number(profile.weeklyXp)||0) + ' weekly XP' : 'No active weekly league ranking shared yet.'}</p></section>`;
     wireFollowButtons();
+    $('#social-bio-form', content)?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = event.currentTarget, button = form.querySelector('button[type="submit"]');
+      button.disabled = true;
+      try { await updateMyProfileBio($('#social-bio', form).value); await renderPublicProfile(name); }
+      catch (error) { showError(error); button.disabled = false; }
+    });
     $('#social-profile-block', content)?.addEventListener('click', async event => {
       const button = event.currentTarget;
       if (!window.confirm('Block this learner? You will both be removed from each other’s follow lists.')) return;
