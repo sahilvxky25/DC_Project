@@ -1,8 +1,8 @@
 /** Signed-in BitSecure learner discovery, public profiles and follow relationships. */
 import { auth, db } from '../auth/firebase-client.js';
 import {
-  collection, doc, getDoc, getDocs, getCountFromServer, limit, orderBy, query, runTransaction,
-  serverTimestamp, startAt, endAt
+  addDoc, collection, doc, getDoc, getDocs, getCountFromServer, limit, orderBy, query, runTransaction,
+  serverTimestamp, startAt, endAt, updateDoc, where
 } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js';
 import { captureProgressSession, isProgressSessionCurrent } from '../core/storage.js';
 import { BADGES } from '../game/store.js';
@@ -14,6 +14,13 @@ const profiles = () => collection(db, 'publicProfiles');
 const publicProfileRef = uid => doc(db, 'publicProfiles', uid);
 const followingRef = (uid, targetUid) => doc(db, 'users', uid, 'following', targetUid);
 const followersRef = (uid, followerUid) => doc(db, 'users', uid, 'followers', followerUid);
+const blockedRef = (uid, targetUid) => doc(db, 'users', uid, 'blocked', targetUid);
+const notificationsRef = uid => collection(db, 'users', uid, 'notifications');
+const activityRef = uid => collection(db, 'users', uid, 'activityEvents');
+
+function safeUid(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
 
 function requireSignedIn() {
   const user = auth.currentUser;
@@ -175,6 +182,91 @@ export async function getFollowingActivity() {
       return time(b.updatedAt) - time(a.updatedAt);
     })
     .slice(0, 100);
+}
+
+/** Historical activity events visible only to the learner and their followers. */
+export async function getFollowingActivity() {
+  const following = await getRelationshipList('following');
+  const batches = await Promise.all(following.slice(0, 30).map(async profile => {
+    const snap = await getDocs(query(activityRef(profile.uid), orderBy('createdAt', 'desc'), limit(10)));
+    return snap.docs.map(item => ({ id: item.id, ...item.data(), profile }));
+  }));
+  return batches.flat().sort((a, b) => {
+    const time = value => typeof value?.toMillis === 'function' ? value.toMillis() : 0;
+    return time(b.createdAt) - time(a.createdAt);
+  }).slice(0, 100);
+}
+
+export async function getNotifications(max = 50) {
+  const user = requireSignedIn();
+  const snap = await getDocs(query(notificationsRef(user.uid), orderBy('createdAt', 'desc'), limit(Math.min(100, Math.max(1, max)))));
+  return snap.docs.map(item => ({ id: item.id, ...item.data() }));
+}
+
+export async function markNotificationRead(notificationId) {
+  const user = requireSignedIn();
+  if (!safeUid(notificationId)) throw new Error('Invalid notification.');
+  await updateDoc(doc(notificationsRef(user.uid), notificationId), { isRead: true, readAt: serverTimestamp() });
+}
+
+export async function getLeaderboard(kind = 'global') {
+  requireSignedIn();
+  const current = auth.currentUser.uid;
+  const own = await getDoc(publicProfileRef(current));
+  if (kind === 'batch') {
+    const batchId = own.exists() ? own.data().leagueBatchId : '';
+    const weekId = own.exists() ? own.data().leagueWeekId : '';
+    if (!batchId || !weekId) return { kind, rows: [], message: 'Join a weekly league to see your batch leaderboard.' };
+    const snap = await getDocs(query(profiles(), where('leagueWeekId', '==', weekId), where('leagueBatchId', '==', batchId), orderBy('weeklyXp', 'desc'), limit(50)));
+    return { kind, rows: snap.docs.map(item => item.data()) };
+  }
+  const field = kind === 'weekly' ? 'weeklyXp' : 'xp';
+  const snap = await getDocs(query(profiles(), orderBy(field, 'desc'), limit(50)));
+  return { kind, rows: snap.docs.map(item => item.data()) };
+}
+
+export async function getBlockedLearners() {
+  const user = requireSignedIn();
+  const snap = await getDocs(query(collection(db, 'users', user.uid, 'blocked'), limit(100)));
+  const records = await Promise.all(snap.docs.map(async item => {
+    const profile = await getDoc(publicProfileRef(item.id));
+    return profile.exists() ? profile.data() : { uid: item.id, username: item.id, fullName: 'Unavailable learner' };
+  }));
+  return records;
+}
+
+export async function setBlocked(targetUid, shouldBlock = true) {
+  const user = requireSignedIn();
+  if (!safeUid(targetUid) || targetUid === user.uid) throw new Error('You cannot block your own account.');
+  const outgoing = followingRef(user.uid, targetUid);
+  const incoming = followersRef(targetUid, user.uid);
+  const reverseFollowing = followingRef(targetUid, user.uid);
+  const reverseFollower = followersRef(user.uid, targetUid);
+  const block = blockedRef(user.uid, targetUid);
+  await runTransaction(db, async tx => {
+    const refs = [block, outgoing, incoming, reverseFollowing, reverseFollower];
+    const snaps = await Promise.all(refs.map(ref => tx.get(ref)));
+    if (shouldBlock) {
+      tx.set(block, { uid: targetUid, createdAt: serverTimestamp() });
+      if (snaps[1].exists()) tx.delete(outgoing);
+      if (snaps[2].exists()) tx.delete(incoming);
+      if (snaps[3].exists()) tx.delete(reverseFollowing);
+      if (snaps[4].exists()) tx.delete(reverseFollower);
+    } else if (snaps[0].exists()) tx.delete(block);
+  });
+  return Boolean(shouldBlock);
+}
+
+export async function reportLearner(targetUid, reason, details = '') {
+  const user = requireSignedIn();
+  if (!safeUid(targetUid) || targetUid === user.uid) throw new Error('Invalid learner to report.');
+  const allowed = ['spam', 'harassment', 'impersonation', 'inappropriate', 'other'];
+  if (!allowed.includes(reason)) throw new Error('Choose a valid report reason.');
+  await addDoc(collection(db, 'socialReports'), {
+    reporterUid: user.uid, targetUid, reason,
+    details: String(details || '').trim().slice(0, 500),
+    status: 'open', createdAt: serverTimestamp()
+  });
 }
 
 export async function getFollowCounts(uid) {
