@@ -141,7 +141,7 @@ export function route() {
       document.title = '@' + username + ' · BitSecure';
       cleanup = renderCommunity(page, 'user', username);
     } else {
-      const section = ['activity', 'followers', 'following'].includes(arg) ? arg : 'discover';
+      const section = ['activity', 'followers', 'following', 'leaderboard', 'notifications', 'blocked'].includes(arg) ? arg : 'discover';
       crumbs(['Community', section === 'discover' ? 'Discover learners' : section]);
       document.title = 'Community · BitSecure';
       cleanup = renderCommunity(page, section);
