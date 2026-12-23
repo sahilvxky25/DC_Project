@@ -25,6 +25,7 @@ import { dec, hex } from '../../core/encoding.js';
 import { on, panel, sel, tbl, vd } from '../../core/ui-helpers.js';
 import { $, $$, esc } from '../../core/utils.js';
 import { analyzeCapture, buildCapture, compileFilter } from '../../simulations/capture.js';
+import { buildTcpStreams, protocolHierarchy, reassembleDirection } from '../../simulations/stream-analysis.js';
 import { regMod } from '../registry.js';
 import { flag } from '../../app/progress.js';
 
@@ -35,6 +36,7 @@ const CAP_SCEN = {
   web: 'Loading a web page',
   loss: 'Page load with a retransmission',
   dns: 'A mistyped domain name',
+  ipv6: 'IPv6 DNS lookup',
 };
 
 /**
@@ -43,6 +45,8 @@ const CAP_SCEN = {
 const CAP_FILTERS = [
   'tcp',
   'udp',
+  'icmp',
+  'ipv6',
   'dns',
   'http',
   'tcp.flags.syn',
@@ -58,7 +62,7 @@ regMod({
   id: 'capture',
   group: 'adv',
   title: 'Packet capture explorer',
-  desc: 'Browse a capture like a protocol analyzer: filter packets, open each layer, and see which bytes a field occupies.',
+  desc: 'Inspect Ethernet, IPv4/IPv6, TCP, UDP, ICMP, DNS and HTTP traffic with display filters, protocol statistics, packet timelines and TCP stream reconstruction.',
   obj: [
     'Use display filters such as tcp.port==80 && tcp.len>0.',
     'Expand the decoded layers and click a field to highlight its bytes.',
@@ -70,7 +74,9 @@ regMod({
     "TCP/UDP ports help identify application conversations.",
     "Expand protocol layers to inspect decoded headers and fields.",
     "Selecting a field can highlight its byte range in the packet.",
-    "Follow TCP streams to reconstruct conversations and spot retransmissions."
+    "Follow TCP streams to reconstruct bidirectional application conversations.",
+    "Use the protocol hierarchy and packet timeline to understand capture composition and timing.",
+    "IPv6 and ICMP packets expose their decoded header fields alongside IPv4 traffic."
   ],
   mount(root) {
     let pk = [],
@@ -84,13 +90,24 @@ regMod({
       <div class="field grow"><label for="cf">Display filter</label><input id="cf" type="text" placeholder="e.g. tcp.port==80 && tcp.len>0" spellcheck="false" autocomplete="off"></div></div>
       <div class="presets" id="cfp">${CAP_FILTERS.map(x => `<button class="chipbtn">${x}</button>`).join('')}</div><p class="hint" id="ccount"></p>
       <div class="tscroll cap"><table class="tb cap" id="clist"><thead><tr><th>No.</th><th>Time (ms)</th><th>Source</th><th>Destination</th><th>Protocol</th><th>Len</th><th>Info</th></tr></thead><tbody></tbody></table></div>
-      <div class="btnrow"><button class="btn ghost sm" id="cfollow">Follow TCP stream</button></div>`
-      ) + '<div id="cdet"></div><div id="cfol"></div>';
+      <div class="btnrow"><label for="cstream">TCP connection</label><select id="cstream"><option value="">Select a TCP connection…</option></select><button class="btn ghost sm" id="cfollow">Follow TCP stream</button></div>`
+      ) + '<div id="cstats"></div><div id="cdet"></div><div id="cfol"></div>';
     const load = () => {
       pk = analyzeCapture(buildCapture($('#cs', root).value));
       sel_ = 1;
       $('#cfol', root).innerHTML = '';
+      renderStats();
       list();
+    };
+    const renderStats = () => {
+      const hierarchy = protocolHierarchy(pk);
+      const streams = buildTcpStreams(pk);
+      $('#cstream', root).innerHTML = '<option value="">Select a TCP connection…</option>' + streams.map((stream, index) => '<option value="' + index + '">' + esc(stream.key) + '</option>').join('');
+      const max = Math.max(1, ...hierarchy.map(item => item.packets));
+      const bars = hierarchy.map(item => '<div class="cap-proto-row" style="display:grid;grid-template-columns:minmax(110px,1fr) 2fr auto auto;gap:8px;align-items:center;margin:6px 0"><span>' + esc(item.protocol) + '</span><span class="cap-proto-track" style="display:block;height:8px;background:var(--line,#ddd);border-radius:8px;overflow:hidden"><i style="display:block;height:100%;background:var(--accent,#3984d6);width:' + Math.max(2, item.packets / max * 100) + '%"></i></span><b>' + item.packets + '</b><small>' + item.percent + '%</small></div>').join('');
+      const first = pk[0]?.t || 0, last = pk[pk.length - 1]?.t || 1;
+      const timeline = pk.map(packet => { const position = last === first ? 0 : ((packet.t - first) / (last - first)) * 100; return '<i title="Packet ' + packet.no + ': ' + packet.t.toFixed(1) + ' ms" style="position:absolute;left:' + position + '%;bottom:0;height:18px;width:3px;background:var(--accent,#3984d6);border-radius:2px"></i>'; }).join('');
+      $('#cstats', root).innerHTML = '<div class="cols2"><section class="panel"><h3>Protocol hierarchy</h3><p class="hint">Packets containing each decoded protocol.</p>' + (bars || '<p class="hint">No protocol data.</p>') + '</section><section class="panel"><h3>Packet timeline</h3><p class="hint">' + pk.length + ' packets · ' + Math.max(0, last - first).toFixed(1) + ' ms capture span</p><div class="cap-timeline" style="height:28px;position:relative;border-bottom:2px solid var(--line,#ddd);margin:16px 4px">' + timeline + '</div><div class="cap-time-labels"><span>' + first.toFixed(1) + ' ms</span><span>' + last.toFixed(1) + ' ms</span></div></section></div>';
     };
     const list = () => {
       const f = $('#cf', root).value;
@@ -182,29 +199,18 @@ regMod({
       if (e.key === 'Enter') pick(e, el);
     });
     $('#cfollow', root).onclick = () => {
-      const segs = pk.filter(
-        r => r.protos.has('tcp') && r.f['tcp.len'] > 0 && !r.f['tcp.analysis.retransmission']
-      );
-      if (!segs.length) {
-        $('#cfol', root).innerHTML = vd(
-          'warn',
-          'This capture has no TCP data.',
-          'Pick a web page scenario.'
-        );
-        return;
-      }
-      const out = segs
-        .map(r => {
-          const l4 = r.bytes.slice(14 + (r.bytes[14] & 15) * 4);
-          const pl = l4.slice((l4[12] >> 4) * 4),
-            dirC = r.f['tcp.dstport'] === 80;
-          return `<pre class="http ${dirC ? 'req' : 'res'}">${esc(dec.decode(new Uint8Array(pl)))}</pre>`;
-        })
-        .join('');
-      $('#cfol', root).innerHTML = panel(
-        'TCP stream',
-        `<p class="hint">Reassembled from the data segments in order. Blue is client to server, green is server to client. Retransmitted copies are skipped.</p>${out}`
-      );
+      const streams = buildTcpStreams(pk);
+      const index = Number($('#cstream', root).value);
+      const stream = streams[index];
+      if (!stream) { $('#cfol', root).innerHTML = vd('warn', 'Select a TCP connection first.', 'Choose a connection from the TCP connection list.'); return; }
+      const out = stream.directions.map((segments, direction) => {
+        const rebuilt = reassembleDirection(segments);
+        if (!rebuilt.bytes.length) return '';
+        const label = direction === 0 ? stream.endpoints[0] + ' → ' + stream.endpoints[1] : stream.endpoints[1] + ' → ' + stream.endpoints[0];
+        const text = dec.decode(new Uint8Array(rebuilt.bytes)).replace(/\0+/g, '\n[missing TCP sequence range]\n');
+        return '<h4>' + esc(label) + '</h4><p class="hint">' + segments.length + ' data segments' + (rebuilt.gaps ? ' · ' + rebuilt.gaps + ' sequence gap(s)' : '') + '</p><pre class="http ' + (direction === 0 ? 'req' : 'res') + '">' + esc(text) + '</pre>';
+      }).join('');
+      $('#cfol', root).innerHTML = panel('TCP stream · ' + stream.key, '<p class="hint">Bidirectional TCP payload reconstruction, ordered by sequence number. Identical retransmitted starting sequence numbers are deduplicated; missing sequence ranges are marked as gaps.</p>' + out);
     };
     load();
   },

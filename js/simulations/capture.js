@@ -19,6 +19,7 @@
 
 import { ip2b, p4 } from '../core/addressing.js';
 import { bytesOf } from '../core/encoding.js';
+import { sum16 } from '../core/checksums.js';
 import { parseFrame } from './dissector.js';
 import { dnsQuery, dnsResponse } from './dns-wire.js';
 import { ethFrame, FL, ipv4Packet, MAC, tcpSegment, udpDatagram } from './packet-builders.js';
@@ -78,6 +79,32 @@ export function buildCapture(kind = 'web') {
       dnsIp
     );
   };
+  if (kind === 'ipv6') {
+    const client6 = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+    const dns6 = [0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0x88];
+    const word = value => [(value >> 8) & 255, value & 255];
+    const udp6 = (src, dst, sp, dp, data) => {
+      const length = 8 + data.length;
+      const segment = [...word(sp), ...word(dp), ...word(length), 0, 0, ...data];
+      const pseudo = [...src, ...dst, 0, 0, 0, length, 0, 0, 0, 17];
+      let checksum = sum16([...pseudo, ...segment]);
+      if (checksum === 0) checksum = 0xffff;
+      segment[6] = checksum >> 8; segment[7] = checksum & 255;
+      return segment;
+    };
+    const add6 = (dt, reverse, data) => {
+      t += dt;
+      const src = reverse ? dns6 : client6, dst = reverse ? client6 : dns6;
+      const udp = udp6(src, dst, reverse ? 53 : 53000, reverse ? 53000 : 53, data);
+      const packet = [0x60, 0, 0, 0, ...word(udp.length), 17, 64, ...src, ...dst, ...udp];
+      const frame = ethFrame({ dst: reverse ? MAC.client : MAC.gw, src: reverse ? MAC.gw : MAC.client, type: 0x86dd, payload: packet });
+      out.push({ t, bytes: frame.bytes });
+    };
+    const id = 0x6a21, name = 'ipv6.example.com';
+    add6(0, false, dnsQuery(id, name, 'AAAA'));
+    add6(18, true, dnsResponse(id, name, 'AAAA', [], 0));
+    return out;
+  }
   if (kind === 'dns') {
     dnsRun('exmaple.com', 'A', 0x1a01, 50211, [], 3);
     t += 900;
