@@ -72,6 +72,7 @@ export async function publishMyPublicProfile() {
     assertCurrentPublication(session);
     league = null;
   }
+
   const followerSnap = await getDocs(query(collection(db, 'users', session.uid, 'followers'), limit(20)));
   assertCurrentPublication(session);
   const followerNotifications = followerSnap.docs.map(item => ({
@@ -112,16 +113,29 @@ export async function publishMyPublicProfile() {
       const old = current.data();
       const fields = ['uid','username','fullName','xp','level','levelTitle','achievements','completedModules','leagueTier','leagueRank','leagueWeekId','weeklyXp','leagueBatchId','streak'];
       if (JSON.stringify(fields.map(key => publicData[key])) === JSON.stringify(fields.map(key => old[key]))) return;
+
       const oldModules = new Set((old.completedModules || []).map(item => typeof item === 'string' ? item : item.id));
       const oldBadges = new Set((old.achievements || []).map(item => item.id));
       const newEvents = candidates.filter(({ event }) => event.type === 'module_completed'
         ? !oldModules.has(event.key) : !oldBadges.has(event.key));
       if (publicData.level > (Number(old.level) || 1)) newEvents.push(levelEvent);
+      if (publicData.leagueWeekId && publicData.leagueWeekId === old.leagueWeekId
+        && publicData.leagueRank > 0 && publicData.leagueRank !== Number(old.leagueRank)) newEvents.push(leagueEvent);
       const oldStreak = Number(old.streak) || 0;
       if (publicData.streak >= 7 && Math.floor(publicData.streak / 7) > Math.floor(oldStreak / 7)) newEvents.push(streakEvent);
-      for (const item of newEvents.slice(0, 25)) {
+
+      const committedEvents = newEvents.slice(0, 25);
+      for (const item of committedEvents) {
         tx.set(item.ref, { actorUid: session.uid, type: item.event.type, title: item.event.title,
           detail: item.event.detail, createdAt: serverTimestamp() });
+      }
+      if (committedEvents.length) {
+        for (const follower of followerNotifications) {
+          tx.set(follower.ref, {
+            type: 'activity_update', actorUid: session.uid, actorUsername: publicData.username,
+            message: 'shared new learning milestones', isRead: false, createdAt: serverTimestamp()
+          });
+        }
       }
     }
     assertCurrentPublication(session);
