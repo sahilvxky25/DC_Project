@@ -26,33 +26,41 @@ service cloud.firestore {
 
     function validPublicProfile(data) {
       return data.keys().hasAll([
-          'uid', 'username', 'usernameLower', 'fullName', 'xp', 'level', 'levelTitle',
-          'achievements', 'completedModules', 'leagueTier', 'leagueRank',
-          'leagueWeekId', 'weeklyXp', 'streak', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'username', 'usernameLower', 'fullName', 'xp', 'level', 'levelTitle',
-          'achievements', 'completedModules', 'leagueTier', 'leagueRank',
-          'leagueWeekId', 'weeklyXp', 'streak', 'updatedAt'
-        ])
-        && data.uid is string
-        && data.username is string
-        && data.username.matches('^[a-z0-9_]{3,20}$')
-        && data.usernameLower == data.username
-        && data.fullName is string
-        && data.fullName.size() >= 2
-        && data.fullName.size() <= 60
-        && data.xp is number && data.xp >= 0
-        && data.level is number && data.level >= 1
-        && data.levelTitle is string
-        && data.achievements is list && data.achievements.size() <= 100
-        && data.completedModules is list && data.completedModules.size() <= 200
-        && data.leagueTier is string
-        && data.leagueRank is number && data.leagueRank >= 0
-        && data.leagueWeekId is string
-        && data.weeklyXp is number && data.weeklyXp >= 0
-        && data.streak is number && data.streak >= 0
-        && data.updatedAt is timestamp;
+        'uid', 'username', 'usernameLower', 'fullName', 'xp', 'level', 'levelTitle',
+        'achievements', 'completedModules', 'leagueTier', 'leagueRank',
+        'leagueWeekId', 'weeklyXp', 'streak', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'username', 'usernameLower', 'fullName', 'xp', 'level', 'levelTitle',
+        'achievements', 'completedModules', 'leagueTier', 'leagueRank',
+        'leagueWeekId', 'weeklyXp', 'streak', 'updatedAt'
+      ])
+      && data.uid is string
+      && data.username is string
+      && data.usernameLower is string
+      && data.username == data.usernameLower
+      && data.username.matches('^[a-z0-9_]{3,20}$')
+      && data.fullName is string
+      && data.fullName.size() >= 2
+      && data.fullName.size() <= 60
+      && data.xp is number
+      && data.xp >= 0
+      && data.level is number
+      && data.level >= 1
+      && data.levelTitle is string
+      && data.achievements is list
+      && data.achievements.size() <= 100
+      && data.completedModules is list
+      && data.completedModules.size() <= 200
+      && data.leagueTier is string
+      && data.leagueRank is number
+      && data.leagueRank >= 0
+      && data.leagueWeekId is string
+      && data.weeklyXp is number
+      && data.weeklyXp >= 0
+      && data.streak is number
+      && data.streak >= 0
+      && data.updatedAt is timestamp;
     }
 
     // Signed-in users can view only the deliberately limited public profile projection.
