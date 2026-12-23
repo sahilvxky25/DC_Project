@@ -48,6 +48,8 @@ import { renderTableOfContents } from './table-of-contents.js';
 import { renderLearningPath } from './learning-path.js';
 import { renderMistakeNotebook } from './mistake-notebook.js';
 import { renderWeaknessAnalysis } from './weakness-analysis.js';
+import { renderCommunity } from '../social/community-screen.js';
+import { publishMyPublicProfile } from '../social/social-service.js';
 
 /**
  * DOM ids of the four core-lab screens, indexed by the number in #/lab/<n>.
@@ -117,6 +119,21 @@ export function route() {
     crumbs(['Explore', 'Table of Contents']);
     document.title = 'Table of Contents · BitSecure';
     cleanup = renderTableOfContents($('#info-page'));
+  } else if (kind === 'community' || kind === 'user') {
+    currentKey = kind === 'user' ? 'user-profile' : 'community';
+    setStage('info-page');
+    const page = $('#info-page');
+    if (kind === 'user') {
+      const username = decodeURIComponent(arg || '');
+      crumbs(['Community', '@' + username]);
+      document.title = '@' + username + ' · BitSecure';
+      cleanup = renderCommunity(page, 'user', username);
+    } else {
+      const section = ['followers', 'following'].includes(arg) ? arg : 'discover';
+      crumbs(['Community', section === 'discover' ? 'Discover learners' : section]);
+      document.title = 'Community · BitSecure';
+      cleanup = renderCommunity(page, section);
+    }
   } else if (kind === 'privacy') {
     currentKey = 'privacy';
     setStage('info-page');
@@ -256,6 +273,9 @@ export function route() {
   checkAch();
   checkMeta();
   save();
+  if (window.__bitSecureAuthenticated && kind !== 'community' && kind !== 'user') {
+    void publishMyPublicProfile().catch(error => console.warn('[BitSecure] Public learner profile sync skipped.', error));
+  }
   updatePill();
   window.scrollTo(0, 0);
   document.body.classList.remove('nav-open');
