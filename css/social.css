@@ -18,3 +18,16 @@
 .social-profile-section{padding:17px 0;border-top:1px solid var(--line,rgba(255,255,255,.12))}.social-profile-section h3{margin:0 0 10px}.social-profile-section p{line-height:1.6;color:var(--muted,#aaa);overflow-wrap:anywhere}.social-badges{display:flex;flex-wrap:wrap;gap:8px}.social-badge{padding:8px 11px;border-radius:30px;background:var(--panel,#242332);border:1px solid var(--line,rgba(255,255,255,.12));font-size:.86rem}.social-back{display:inline-block;margin:10px 0;color:var(--muted,#aaa);text-decoration:none}
 .social-section-title{margin:12px 0}
 @media(max-width:620px){.social-page{padding:14px}.social-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.social-user-card{gap:10px;padding:11px}.social-follow-btn{padding-inline:10px}.social-search kbd{display:none}}
+
+/* Followed-learner activity snapshots */
+.social-activity-list{display:grid;gap:12px;margin-top:16px}
+.social-activity-card{padding:16px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:16px;background:var(--panel,rgba(255,255,255,.035));min-width:0}
+.social-activity-top{display:flex;align-items:center;gap:12px;min-width:0}
+.social-activity-top .social-user-copy{flex:1}
+.social-activity-top .social-user-copy span{overflow-wrap:anywhere}
+.social-activity-summary{margin:14px 0 10px;font-weight:650}
+.social-activity-stats{display:flex;flex-wrap:wrap;gap:8px}
+.social-activity-stats span{padding:7px 10px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:10px;color:var(--muted,#aaa);font-size:.82rem}
+.social-activity-stats strong{color:var(--text,#f4f3fb)}
+.social-activity-detail{margin:12px 0 0;color:var(--muted,#aaa);font-size:.88rem;line-height:1.5;overflow-wrap:anywhere}
+.social-load-more{display:block;margin:16px auto 0}
