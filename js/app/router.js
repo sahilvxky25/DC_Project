@@ -177,7 +177,7 @@ export function route() {
       </section>
       <section class="info-section">
         <h2>Community profiles</h2>
-        <p>When you use the signed-in BitSecure Community, your username, display name, XP and level, earned badges, completed modules, weekly league tier and rank, and learning streak are visible to other signed-in learners. Guest accounts cannot search or follow learners. Email addresses, quiz answers and private learning history are not included in public profiles.</p>
+        <p>When you use the signed-in BitSecure Community, your username, display name, XP and level, earned badges, completed modules, weekly league tier and rank, and learning streak are visible to other verified learners. New learning milestones (such as module completions, badges, level-ups and streak milestones) are shared with your verified followers. Follow notifications are private to their recipient. You can block learners to hide each other's community activity and remove follow relationships, or submit a profile report. Reports are restricted to trusted moderation systems. Guest accounts cannot search or follow learners. Email addresses, quiz answers and private learning history are not included in public profiles or activity events.</p>
       </section>
       <section class="info-section">
         <h2>Sharing, retention and security</h2>
