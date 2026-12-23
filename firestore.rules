@@ -97,8 +97,10 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/users/$(userId)/blocked/$(targetUid))
         && !exists(/databases/$(database)/documents/users/$(targetUid)/blocked/$(userId));
       allow delete: if verifiedSignedIn()
-        && request.auth.uid == userId
-        && !existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId));
+        && ((request.auth.uid == userId
+          && !existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId)))
+          || (request.auth.uid == targetUid
+          && existsAfter(/databases/$(database)/documents/users/$(targetUid)/blocked/$(userId))));
       allow update: if false;
     }
 
@@ -113,8 +115,10 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/users/$(followerUid)/blocked/$(userId))
         && !exists(/databases/$(database)/documents/users/$(userId)/blocked/$(followerUid));
       allow delete: if verifiedSignedIn()
-        && request.auth.uid == followerUid
-        && !existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId));
+        && ((request.auth.uid == followerUid
+          && !existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId)))
+          || (request.auth.uid == userId
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/blocked/$(followerUid))));
       allow update: if false;
     }
 
@@ -155,7 +159,7 @@ service cloud.firestore {
       allow create: if verifiedSignedIn()
         && request.resource.data.actorUid == request.auth.uid
         && request.resource.data.type == 'new_follower'
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
         && request.resource.data.isRead == false
         && request.resource.data.createdAt is timestamp;
       allow update: if verifiedSignedIn()
