@@ -21,19 +21,20 @@ service cloud.firestore {
         && data.username is string
         && data.usernameLower is string
         && data.username == data.usernameLower
-        && data.usernameLower.matches('^[a-z0-9_]{3,20}$');
+        && data.usernameLower.matches('^[a-z0-9_]{3,20}$')
+        && (!data.keys().hasAny(['bio']) || (data.bio is string && data.bio.size() <= 160));
     }
 
     function validPublicProfile(data) {
       return data.keys().hasAll([
-        'uid', 'username', 'usernameLower', 'fullName', 'xp', 'level', 'levelTitle',
+        'uid', 'username', 'usernameLower', 'fullName', 'bio', 'xp', 'level', 'levelTitle',
         'achievements', 'completedModules', 'leagueTier', 'leagueRank',
-        'leagueWeekId', 'weeklyXp', 'streak', 'updatedAt'
+        'leagueWeekId', 'weeklyXp', 'streak', 'leagueBatchId', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'uid', 'username', 'usernameLower', 'fullName', 'xp', 'level', 'levelTitle',
+        'uid', 'username', 'usernameLower', 'fullName', 'bio', 'xp', 'level', 'levelTitle',
         'achievements', 'completedModules', 'leagueTier', 'leagueRank',
-        'leagueWeekId', 'weeklyXp', 'streak', 'updatedAt'
+        'leagueWeekId', 'weeklyXp', 'streak', 'leagueBatchId', 'updatedAt'
       ])
       && data.uid is string
       && data.username is string
@@ -43,6 +44,8 @@ service cloud.firestore {
       && data.fullName is string
       && data.fullName.size() >= 2
       && data.fullName.size() <= 60
+      && data.bio is string
+      && data.bio.size() <= 160
       && data.xp is number
       && data.xp >= 0
       && data.level is number
@@ -60,6 +63,7 @@ service cloud.firestore {
       && data.weeklyXp >= 0
       && data.streak is number
       && data.streak >= 0
+      && data.leagueBatchId is string
       && data.updatedAt is timestamp;
     }
 
@@ -92,10 +96,14 @@ service cloud.firestore {
         && targetUid != userId
         && request.resource.data.uid == targetUid
         && existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId))
-        && exists(/databases/$(database)/documents/publicProfiles/$(targetUid));
+        && exists(/databases/$(database)/documents/publicProfiles/$(targetUid))
+        && !exists(/databases/$(database)/documents/users/$(userId)/blocked/$(targetUid))
+        && !exists(/databases/$(database)/documents/users/$(targetUid)/blocked/$(userId));
       allow delete: if verifiedSignedIn()
-        && request.auth.uid == userId
-        && !existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId));
+        && ((request.auth.uid == userId
+          && !existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId)))
+          || (request.auth.uid == targetUid
+          && existsAfter(/databases/$(database)/documents/users/$(targetUid)/blocked/$(userId))));
       allow update: if false;
     }
 
@@ -106,17 +114,84 @@ service cloud.firestore {
         && followerUid != userId
         && request.resource.data.uid == followerUid
         && existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId))
-        && exists(/databases/$(database)/documents/publicProfiles/$(userId));
+        && exists(/databases/$(database)/documents/publicProfiles/$(userId))
+        && !exists(/databases/$(database)/documents/users/$(followerUid)/blocked/$(userId))
+        && !exists(/databases/$(database)/documents/users/$(userId)/blocked/$(followerUid));
       allow delete: if verifiedSignedIn()
-        && request.auth.uid == followerUid
-        && !existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId));
+        && ((request.auth.uid == followerUid
+          && !existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId)))
+          || (request.auth.uid == userId
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/blocked/$(followerUid))));
       allow update: if false;
+    }
+
+    // A learner can manage their own block list. A verified learner may check only
+    // whether they themselves are blocked, never enumerate another learner's block list.
+    match /users/{userId}/blocked/{blockedUid} {
+      allow read: if verifiedSignedIn()
+        && (signedInAs(userId) || blockedUid == request.auth.uid);
+      allow create: if verifiedSignedIn()
+        && signedInAs(userId)
+        && blockedUid != userId
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'createdAt'])
+        && request.resource.data.uid == blockedUid
+        && request.resource.data.createdAt is timestamp;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+      allow update: if false;
+    }
+
+    // Activity history is visible to the author and their verified followers only.
+    match /users/{userId}/activityEvents/{eventId} {
+      allow read: if verifiedSignedIn()
+        && (signedInAs(userId)
+          || exists(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid)));
+      allow create: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.keys().hasOnly(['actorUid', 'type', 'title', 'detail', 'createdAt'])
+        && request.resource.data.keys().hasAll(['actorUid', 'type', 'title', 'detail', 'createdAt'])
+        && request.resource.data.actorUid == userId
+        && request.resource.data.type in ['module_completed', 'badge_earned', 'level_up', 'streak_milestone', 'league_result']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 100
+        && request.resource.data.detail is string
+        && request.resource.data.detail.size() <= 160
+        && request.resource.data.createdAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    // Notifications are private to their recipient. Followers can create only
+    // deterministic follow or milestone notifications for an existing relationship.
+    match /users/{userId}/notifications/{notificationId} {
+      allow read: if verifiedSignedIn() && signedInAs(userId);
+      allow create: if verifiedSignedIn()
+        && ((request.resource.data.type == 'new_follower'
+          && notificationId == 'follower_' + request.auth.uid)
+          || (request.resource.data.type == 'activity_update'
+          && notificationId.matches('^activity_' + request.auth.uid + '_[A-Za-z0-9_-]{20}')
+          && notificationId.size() == ('activity_' + request.auth.uid + '_').size() + 20))
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.type in ['new_follower', 'activity_update']
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true;
+      allow delete: if verifiedSignedIn()
+        && (signedInAs(userId) || notificationId == 'follower_' + request.auth.uid);
     }
 
     match /users/{userId}/{collectionId}/{document=**} {
       allow read, write: if signedInAs(userId)
         && collectionId != 'following'
-        && collectionId != 'followers';
+        && collectionId != 'followers'
+        && collectionId != 'blocked'
+        && collectionId != 'activityEvents'
+        && collectionId != 'notifications';
     }
 
     // Username reservations are readable to signed-in users for availability checks.
@@ -188,6 +263,23 @@ service cloud.firestore {
     }
     match /paymentWebhookEvents/{eventId} {
       allow read, write: if false;
+    }
+
+    // Reports are write-only for verified learners; trusted moderation systems handle review.
+    match /socialReports/{reportId} {
+      allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
+        && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is timestamp;
+      allow read, update, delete: if false;
     }
 
     match /{document=**} {
