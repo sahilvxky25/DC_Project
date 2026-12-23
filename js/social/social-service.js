@@ -72,6 +72,11 @@ export async function publishMyPublicProfile() {
     assertCurrentPublication(session);
     league = null;
   }
+  const followerSnap = await getDocs(query(collection(db, 'users', session.uid, 'followers'), limit(20)));
+  assertCurrentPublication(session);
+  const followerNotifications = followerSnap.docs.map(item => ({
+    uid: item.id, ref: doc(notificationsRef(item.id))
+  }));
   const publicData = {
     uid: session.uid,
     username: String(identity.usernameLower).toLowerCase(),
@@ -94,6 +99,7 @@ export async function publishMyPublicProfile() {
     ...publicData.achievements.map(item => ({ type: 'badge_earned', title: 'Earned a new badge', detail: item.name, key: item.id }))
   ].slice(0, 25).map(event => ({ ref: eventRef(session.uid), event }));
   const levelEvent = { ref: eventRef(session.uid), event: { type: 'level_up', title: 'Reached a new level', detail: 'Level ' + level.n + ' · ' + level.title } };
+  const leagueEvent = { ref: eventRef(session.uid), event: { type: 'league_result', title: 'Weekly league position updated', detail: 'Current rank #' + (Number(publicData.leagueRank) || '—') } };
   const streakEvent = { ref: eventRef(session.uid), event: { type: 'streak_milestone', title: 'Reached a learning streak milestone', detail: publicData.streak + ' consecutive days' } };
 
   assertCurrentPublication(session);
