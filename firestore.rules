@@ -21,7 +21,1246 @@ service cloud.firestore {
         && data.username is string
         && data.usernameLower is string
         && data.username == data.usernameLower
-        && data.usernameLower.matches('^[a-z0-9_]{3,20}')
+        && data.usernameLower.matches('^[a-z0-9_]{3,20}
+        && (!data.keys().hasAny(['bio']) || (data.bio is string && data.bio.size() <= 160));
+    }
+
+    function validPublicProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'username', 'usernameLower', 'fullName', 'bio', 'xp', 'level', 'levelTitle',
+        'achievements', 'completedModules', 'leagueTier', 'leagueRank',
+        'leagueWeekId', 'weeklyXp', 'streak', 'leagueBatchId', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'username', 'usernameLower', 'fullName', 'bio', 'xp', 'level', 'levelTitle',
+        'achievements', 'completedModules', 'leagueTier', 'leagueRank',
+        'leagueWeekId', 'weeklyXp', 'streak', 'leagueBatchId', 'updatedAt'
+      ])
+      && data.uid is string
+      && data.username is string
+      && data.usernameLower is string
+      && data.username == data.usernameLower
+      && data.username.matches('^[a-z0-9_]{3,20}$')
+      && data.fullName is string
+      && data.fullName.size() >= 2
+      && data.fullName.size() <= 60
+      && data.bio is string
+      && data.bio.size() <= 160
+      && data.xp is number
+      && data.xp >= 0
+      && data.level is number
+      && data.level >= 1
+      && data.levelTitle is string
+      && data.achievements is list
+      && data.achievements.size() <= 100
+      && data.completedModules is list
+      && data.completedModules.size() <= 200
+      && data.leagueTier is string
+      && data.leagueRank is number
+      && data.leagueRank >= 0
+      && data.leagueWeekId is string
+      && data.weeklyXp is number
+      && data.weeklyXp >= 0
+      && data.streak is number
+      && data.streak >= 0
+      && data.leagueBatchId is string
+      && data.updatedAt is timestamp;
+    }
+
+    // Signed-in users can view only the deliberately limited public profile projection.
+    match /publicProfiles/{userId} {
+      allow read: if verifiedSignedIn();
+      allow create, update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && validPublicProfile(request.resource.data)
+        && request.resource.data.uid == userId
+        && get(/databases/$(database)/documents/users/$(userId)).data.usernameLower == request.resource.data.username;
+      allow delete: if false;
+    }
+
+    // The root user document stores identity only. Progress, league, rewards and history
+    // remain owner-only; social edges have the narrower rules below.
+    match /users/{userId} {
+      allow read: if signedInAs(userId);
+      allow create, update: if signedInAs(userId)
+        && validIdentity(request.resource.data)
+        && getAfter(usernamePath(request.resource.data.usernameLower)).data.uid == userId;
+      // Account deletion is performed by the trusted Worker, not the browser.
+      allow delete: if false;
+    }
+
+    match /users/{userId}/following/{targetUid} {
+      allow read: if verifiedSignedIn();
+      allow create: if verifiedSignedIn()
+        && request.auth.uid == userId
+        && targetUid != userId
+        && request.resource.data.uid == targetUid
+        && existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId))
+        && exists(/databases/$(database)/documents/publicProfiles/$(targetUid))
+        && !exists(/databases/$(database)/documents/users/$(userId)/blocked/$(targetUid))
+        && !exists(/databases/$(database)/documents/users/$(targetUid)/blocked/$(userId));
+      allow delete: if verifiedSignedIn()
+        && ((request.auth.uid == userId
+          && !existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId)))
+          || (request.auth.uid == targetUid
+          && existsAfter(/databases/$(database)/documents/users/$(targetUid)/blocked/$(userId))));
+      allow update: if false;
+    }
+
+    match /users/{userId}/followers/{followerUid} {
+      allow read: if verifiedSignedIn();
+      allow create: if verifiedSignedIn()
+        && request.auth.uid == followerUid
+        && followerUid != userId
+        && request.resource.data.uid == followerUid
+        && existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId))
+        && exists(/databases/$(database)/documents/publicProfiles/$(userId))
+        && !exists(/databases/$(database)/documents/users/$(followerUid)/blocked/$(userId))
+        && !exists(/databases/$(database)/documents/users/$(userId)/blocked/$(followerUid));
+      allow delete: if verifiedSignedIn()
+        && ((request.auth.uid == followerUid
+          && !existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId)))
+          || (request.auth.uid == userId
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/blocked/$(followerUid))));
+      allow update: if false;
+    }
+
+    // A learner can manage their own block list. A verified learner may check only
+    // whether they themselves are blocked, never enumerate another learner's block list.
+    match /users/{userId}/blocked/{blockedUid} {
+      allow read: if verifiedSignedIn()
+        && (signedInAs(userId) || blockedUid == request.auth.uid);
+      allow create: if verifiedSignedIn()
+        && signedInAs(userId)
+        && blockedUid != userId
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'createdAt'])
+        && request.resource.data.uid == blockedUid
+        && request.resource.data.createdAt is timestamp;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+      allow update: if false;
+    }
+
+    // Activity history is visible to the author and their verified followers only.
+    match /users/{userId}/activityEvents/{eventId} {
+      allow read: if verifiedSignedIn()
+        && (signedInAs(userId)
+          || exists(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid)));
+      allow create: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.keys().hasOnly(['actorUid', 'type', 'title', 'detail', 'createdAt'])
+        && request.resource.data.keys().hasAll(['actorUid', 'type', 'title', 'detail', 'createdAt'])
+        && request.resource.data.actorUid == userId
+        && request.resource.data.type in ['module_completed', 'badge_earned', 'level_up', 'streak_milestone', 'league_result']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 100
+        && request.resource.data.detail is string
+        && request.resource.data.detail.size() <= 160
+        && request.resource.data.createdAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    // Notifications are private to their recipient. A verified follower can create
+    // a new-follower notification only while the reciprocal follow edge exists.
+    match /users/{userId}/notifications/{notificationId} {
+      allow read: if verifiedSignedIn() && signedInAs(userId);
+      allow create: if verifiedSignedIn()
+        && ((request.resource.data.type == 'new_follower'
+          && notificationId == 'follower_' + request.auth.uid)
+          || (request.resource.data.type == 'activity_update'
+          && notificationId.matches('^activity_' + request.auth.uid + '_[A-Za-z0-9_-]{20}')
+          && notificationId.size() == ('activity_' + request.auth.uid + '_').size() + 20))
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.type in ['new_follower', 'activity_update']
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+    }
+
+    match /users/{userId}/{collectionId}/{document=**} {
+      allow read, write: if signedInAs(userId)
+        && collectionId != 'following'
+        && collectionId != 'followers'
+        && collectionId != 'blocked'
+        && collectionId != 'activityEvents'
+        && collectionId != 'notifications';
+    }
+
+    // Username reservations are readable to signed-in users for availability checks.
+    // The paired user profile write is required in the same atomic transaction.
+    match /usernames/{username} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != username;
+    }
+
+    match /leagueWeeks/{weekId}/batches/{batchId} {
+      function profileAfterJoin() {
+        return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+      }
+      function ownMemberAfterJoin() {
+        return existsAfter(/databases/$(database)/documents/leagueWeeks/$(weekId)/batches/$(batchId)/members/$(request.auth.uid));
+      }
+
+      // Batch metadata contains no learner-specific data. Authenticated users
+      // can discover open batches; leaderboard documents remain membership-gated.
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.memberCount == 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow update: if request.auth != null
+        && request.resource.data.tier == resource.data.tier
+        && request.resource.data.memberCount == resource.data.memberCount + 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow delete: if false;
+
+      match /members/{memberId} {
+        function isCurrentBatchMember() {
+          return request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        function joinsThisBatch() {
+          return request.auth != null
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        allow read: if request.auth != null && (memberId == request.auth.uid || isCurrentBatchMember());
+        allow create, update: if request.auth != null
+          && request.auth.uid == memberId
+          && joinsThisBatch();
+        allow delete: if false;
+      }
+    }
+
+    // Only the trusted Cloudflare Worker service account can access payments.
+    match /contributions/{contributionId} {
+      allow read, write: if false;
+    }
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Reports are write-only for verified learners; moderation access is reserved
+    // for trusted server-side tooling and never exposed to ordinary clients.
+    match /socialReports/{reportId} {
+      allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
+        && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is timestamp;
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)))
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.type in ['new_follower', 'activity_update']
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+    }
+
+    match /users/{userId}/{collectionId}/{document=**} {
+      allow read, write: if signedInAs(userId)
+        && collectionId != 'following'
+        && collectionId != 'followers'
+        && collectionId != 'blocked'
+        && collectionId != 'activityEvents'
+        && collectionId != 'notifications';
+    }
+
+    // Username reservations are readable to signed-in users for availability checks.
+    // The paired user profile write is required in the same atomic transaction.
+    match /usernames/{username} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != username;
+    }
+
+    match /leagueWeeks/{weekId}/batches/{batchId} {
+      function profileAfterJoin() {
+        return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+      }
+      function ownMemberAfterJoin() {
+        return existsAfter(/databases/$(database)/documents/leagueWeeks/$(weekId)/batches/$(batchId)/members/$(request.auth.uid));
+      }
+
+      // Batch metadata contains no learner-specific data. Authenticated users
+      // can discover open batches; leaderboard documents remain membership-gated.
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.memberCount == 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow update: if request.auth != null
+        && request.resource.data.tier == resource.data.tier
+        && request.resource.data.memberCount == resource.data.memberCount + 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow delete: if false;
+
+      match /members/{memberId} {
+        function isCurrentBatchMember() {
+          return request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        function joinsThisBatch() {
+          return request.auth != null
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        allow read: if request.auth != null && (memberId == request.auth.uid || isCurrentBatchMember());
+        allow create, update: if request.auth != null
+          && request.auth.uid == memberId
+          && joinsThisBatch();
+        allow delete: if false;
+      }
+    }
+
+    // Only the trusted Cloudflare Worker service account can access payments.
+    match /contributions/{contributionId} {
+      allow read, write: if false;
+    }
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Reports are write-only for verified learners; moderation access is reserved
+    // for trusted server-side tooling and never exposed to ordinary clients.
+    match /socialReports/{reportId} {
+      allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
+        && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is timestamp;
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)))
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.type in ['new_follower', 'activity_update']
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+    }
+
+    match /users/{userId}/{collectionId}/{document=**} {
+      allow read, write: if signedInAs(userId)
+        && collectionId != 'following'
+        && collectionId != 'followers'
+        && collectionId != 'blocked'
+        && collectionId != 'activityEvents'
+        && collectionId != 'notifications';
+    }
+
+    // Username reservations are readable to signed-in users for availability checks.
+    // The paired user profile write is required in the same atomic transaction.
+    match /usernames/{username} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != username;
+    }
+
+    match /leagueWeeks/{weekId}/batches/{batchId} {
+      function profileAfterJoin() {
+        return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+      }
+      function ownMemberAfterJoin() {
+        return existsAfter(/databases/$(database)/documents/leagueWeeks/$(weekId)/batches/$(batchId)/members/$(request.auth.uid));
+      }
+
+      // Batch metadata contains no learner-specific data. Authenticated users
+      // can discover open batches; leaderboard documents remain membership-gated.
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.memberCount == 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow update: if request.auth != null
+        && request.resource.data.tier == resource.data.tier
+        && request.resource.data.memberCount == resource.data.memberCount + 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow delete: if false;
+
+      match /members/{memberId} {
+        function isCurrentBatchMember() {
+          return request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        function joinsThisBatch() {
+          return request.auth != null
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        allow read: if request.auth != null && (memberId == request.auth.uid || isCurrentBatchMember());
+        allow create, update: if request.auth != null
+          && request.auth.uid == memberId
+          && joinsThisBatch();
+        allow delete: if false;
+      }
+    }
+
+    // Only the trusted Cloudflare Worker service account can access payments.
+    match /contributions/{contributionId} {
+      allow read, write: if false;
+    }
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Reports are write-only for verified learners; moderation access is reserved
+    // for trusted server-side tooling and never exposed to ordinary clients.
+    match /socialReports/{reportId} {
+      allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
+        && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is timestamp;
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)))
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.type in ['new_follower', 'activity_update']
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+    }
+
+    match /users/{userId}/{collectionId}/{document=**} {
+      allow read, write: if signedInAs(userId)
+        && collectionId != 'following'
+        && collectionId != 'followers'
+        && collectionId != 'blocked'
+        && collectionId != 'activityEvents'
+        && collectionId != 'notifications';
+    }
+
+    // Username reservations are readable to signed-in users for availability checks.
+    // The paired user profile write is required in the same atomic transaction.
+    match /usernames/{username} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != username;
+    }
+
+    match /leagueWeeks/{weekId}/batches/{batchId} {
+      function profileAfterJoin() {
+        return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+      }
+      function ownMemberAfterJoin() {
+        return existsAfter(/databases/$(database)/documents/leagueWeeks/$(weekId)/batches/$(batchId)/members/$(request.auth.uid));
+      }
+
+      // Batch metadata contains no learner-specific data. Authenticated users
+      // can discover open batches; leaderboard documents remain membership-gated.
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.memberCount == 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow update: if request.auth != null
+        && request.resource.data.tier == resource.data.tier
+        && request.resource.data.memberCount == resource.data.memberCount + 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow delete: if false;
+
+      match /members/{memberId} {
+        function isCurrentBatchMember() {
+          return request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        function joinsThisBatch() {
+          return request.auth != null
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        allow read: if request.auth != null && (memberId == request.auth.uid || isCurrentBatchMember());
+        allow create, update: if request.auth != null
+          && request.auth.uid == memberId
+          && joinsThisBatch();
+        allow delete: if false;
+      }
+    }
+
+    // Only the trusted Cloudflare Worker service account can access payments.
+    match /contributions/{contributionId} {
+      allow read, write: if false;
+    }
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Reports are write-only for verified learners; moderation access is reserved
+    // for trusted server-side tooling and never exposed to ordinary clients.
+    match /socialReports/{reportId} {
+      allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
+        && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is timestamp;
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)
+        && (!data.keys().hasAny(['bio']) || (data.bio is string && data.bio.size() <= 160));
+    }
+
+    function validPublicProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'username', 'usernameLower', 'fullName', 'bio', 'xp', 'level', 'levelTitle',
+        'achievements', 'completedModules', 'leagueTier', 'leagueRank',
+        'leagueWeekId', 'weeklyXp', 'streak', 'leagueBatchId', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'username', 'usernameLower', 'fullName', 'xp', 'level', 'levelTitle',
+        'achievements', 'completedModules', 'leagueTier', 'leagueRank',
+        'leagueWeekId', 'weeklyXp', 'streak', 'leagueBatchId', 'updatedAt'
+      ])
+      && data.uid is string
+      && data.username is string
+      && data.usernameLower is string
+      && data.username == data.usernameLower
+      && data.username.matches('^[a-z0-9_]{3,20}$')
+      && data.fullName is string
+      && data.fullName.size() >= 2
+      && data.fullName.size() <= 60
+      && data.bio is string
+      && data.bio.size() <= 160
+      && data.xp is number
+      && data.xp >= 0
+      && data.level is number
+      && data.level >= 1
+      && data.levelTitle is string
+      && data.achievements is list
+      && data.achievements.size() <= 100
+      && data.completedModules is list
+      && data.completedModules.size() <= 200
+      && data.leagueTier is string
+      && data.leagueRank is number
+      && data.leagueRank >= 0
+      && data.leagueWeekId is string
+      && data.weeklyXp is number
+      && data.weeklyXp >= 0
+      && data.streak is number
+      && data.streak >= 0
+      && data.leagueBatchId is string
+      && data.updatedAt is timestamp;
+    }
+
+    // Signed-in users can view only the deliberately limited public profile projection.
+    match /publicProfiles/{userId} {
+      allow read: if verifiedSignedIn();
+      allow create, update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && validPublicProfile(request.resource.data)
+        && request.resource.data.uid == userId
+        && get(/databases/$(database)/documents/users/$(userId)).data.usernameLower == request.resource.data.username;
+      allow delete: if false;
+    }
+
+    // The root user document stores identity only. Progress, league, rewards and history
+    // remain owner-only; social edges have the narrower rules below.
+    match /users/{userId} {
+      allow read: if signedInAs(userId);
+      allow create, update: if signedInAs(userId)
+        && validIdentity(request.resource.data)
+        && getAfter(usernamePath(request.resource.data.usernameLower)).data.uid == userId;
+      // Account deletion is performed by the trusted Worker, not the browser.
+      allow delete: if false;
+    }
+
+    match /users/{userId}/following/{targetUid} {
+      allow read: if verifiedSignedIn();
+      allow create: if verifiedSignedIn()
+        && request.auth.uid == userId
+        && targetUid != userId
+        && request.resource.data.uid == targetUid
+        && existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId))
+        && exists(/databases/$(database)/documents/publicProfiles/$(targetUid))
+        && !exists(/databases/$(database)/documents/users/$(userId)/blocked/$(targetUid))
+        && !exists(/databases/$(database)/documents/users/$(targetUid)/blocked/$(userId));
+      allow delete: if verifiedSignedIn()
+        && ((request.auth.uid == userId
+          && !existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId)))
+          || (request.auth.uid == targetUid
+          && existsAfter(/databases/$(database)/documents/users/$(targetUid)/blocked/$(userId))));
+      allow update: if false;
+    }
+
+    match /users/{userId}/followers/{followerUid} {
+      allow read: if verifiedSignedIn();
+      allow create: if verifiedSignedIn()
+        && request.auth.uid == followerUid
+        && followerUid != userId
+        && request.resource.data.uid == followerUid
+        && existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId))
+        && exists(/databases/$(database)/documents/publicProfiles/$(userId))
+        && !exists(/databases/$(database)/documents/users/$(followerUid)/blocked/$(userId))
+        && !exists(/databases/$(database)/documents/users/$(userId)/blocked/$(followerUid));
+      allow delete: if verifiedSignedIn()
+        && ((request.auth.uid == followerUid
+          && !existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId)))
+          || (request.auth.uid == userId
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/blocked/$(followerUid))));
+      allow update: if false;
+    }
+
+    // A learner can manage their own block list. A verified learner may check only
+    // whether they themselves are blocked, never enumerate another learner's block list.
+    match /users/{userId}/blocked/{blockedUid} {
+      allow read: if verifiedSignedIn()
+        && (signedInAs(userId) || blockedUid == request.auth.uid);
+      allow create: if verifiedSignedIn()
+        && signedInAs(userId)
+        && blockedUid != userId
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'createdAt'])
+        && request.resource.data.uid == blockedUid
+        && request.resource.data.createdAt is timestamp;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+      allow update: if false;
+    }
+
+    // Activity history is visible to the author and their verified followers only.
+    match /users/{userId}/activityEvents/{eventId} {
+      allow read: if verifiedSignedIn()
+        && (signedInAs(userId)
+          || exists(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid)));
+      allow create: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.keys().hasOnly(['actorUid', 'type', 'title', 'detail', 'createdAt'])
+        && request.resource.data.keys().hasAll(['actorUid', 'type', 'title', 'detail', 'createdAt'])
+        && request.resource.data.actorUid == userId
+        && request.resource.data.type in ['module_completed', 'badge_earned', 'level_up', 'streak_milestone', 'league_result']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 100
+        && request.resource.data.detail is string
+        && request.resource.data.detail.size() <= 160
+        && request.resource.data.createdAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    // Notifications are private to their recipient. A verified follower can create
+    // a new-follower notification only while the reciprocal follow edge exists.
+    match /users/{userId}/notifications/{notificationId} {
+      allow read: if verifiedSignedIn() && signedInAs(userId);
+      allow create: if verifiedSignedIn()
+        && ((request.resource.data.type == 'new_follower'
+          && notificationId == 'follower_' + request.auth.uid)
+          || (request.resource.data.type == 'activity_update'
+          && notificationId.matches('^activity_' + request.auth.uid + '_[A-Za-z0-9_-]{20}))
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.type in ['new_follower', 'activity_update']
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+    }
+
+    match /users/{userId}/{collectionId}/{document=**} {
+      allow read, write: if signedInAs(userId)
+        && collectionId != 'following'
+        && collectionId != 'followers'
+        && collectionId != 'blocked'
+        && collectionId != 'activityEvents'
+        && collectionId != 'notifications';
+    }
+
+    // Username reservations are readable to signed-in users for availability checks.
+    // The paired user profile write is required in the same atomic transaction.
+    match /usernames/{username} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != username;
+    }
+
+    match /leagueWeeks/{weekId}/batches/{batchId} {
+      function profileAfterJoin() {
+        return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+      }
+      function ownMemberAfterJoin() {
+        return existsAfter(/databases/$(database)/documents/leagueWeeks/$(weekId)/batches/$(batchId)/members/$(request.auth.uid));
+      }
+
+      // Batch metadata contains no learner-specific data. Authenticated users
+      // can discover open batches; leaderboard documents remain membership-gated.
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.memberCount == 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow update: if request.auth != null
+        && request.resource.data.tier == resource.data.tier
+        && request.resource.data.memberCount == resource.data.memberCount + 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow delete: if false;
+
+      match /members/{memberId} {
+        function isCurrentBatchMember() {
+          return request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        function joinsThisBatch() {
+          return request.auth != null
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        allow read: if request.auth != null && (memberId == request.auth.uid || isCurrentBatchMember());
+        allow create, update: if request.auth != null
+          && request.auth.uid == memberId
+          && joinsThisBatch();
+        allow delete: if false;
+      }
+    }
+
+    // Only the trusted Cloudflare Worker service account can access payments.
+    match /contributions/{contributionId} {
+      allow read, write: if false;
+    }
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Reports are write-only for verified learners; moderation access is reserved
+    // for trusted server-side tooling and never exposed to ordinary clients.
+    match /socialReports/{reportId} {
+      allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
+        && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is timestamp;
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)))
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.type in ['new_follower', 'activity_update']
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+    }
+
+    match /users/{userId}/{collectionId}/{document=**} {
+      allow read, write: if signedInAs(userId)
+        && collectionId != 'following'
+        && collectionId != 'followers'
+        && collectionId != 'blocked'
+        && collectionId != 'activityEvents'
+        && collectionId != 'notifications';
+    }
+
+    // Username reservations are readable to signed-in users for availability checks.
+    // The paired user profile write is required in the same atomic transaction.
+    match /usernames/{username} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != username;
+    }
+
+    match /leagueWeeks/{weekId}/batches/{batchId} {
+      function profileAfterJoin() {
+        return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+      }
+      function ownMemberAfterJoin() {
+        return existsAfter(/databases/$(database)/documents/leagueWeeks/$(weekId)/batches/$(batchId)/members/$(request.auth.uid));
+      }
+
+      // Batch metadata contains no learner-specific data. Authenticated users
+      // can discover open batches; leaderboard documents remain membership-gated.
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.memberCount == 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow update: if request.auth != null
+        && request.resource.data.tier == resource.data.tier
+        && request.resource.data.memberCount == resource.data.memberCount + 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow delete: if false;
+
+      match /members/{memberId} {
+        function isCurrentBatchMember() {
+          return request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        function joinsThisBatch() {
+          return request.auth != null
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        allow read: if request.auth != null && (memberId == request.auth.uid || isCurrentBatchMember());
+        allow create, update: if request.auth != null
+          && request.auth.uid == memberId
+          && joinsThisBatch();
+        allow delete: if false;
+      }
+    }
+
+    // Only the trusted Cloudflare Worker service account can access payments.
+    match /contributions/{contributionId} {
+      allow read, write: if false;
+    }
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Reports are write-only for verified learners; moderation access is reserved
+    // for trusted server-side tooling and never exposed to ordinary clients.
+    match /socialReports/{reportId} {
+      allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
+        && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is timestamp;
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)))
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.type in ['new_follower', 'activity_update']
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+    }
+
+    match /users/{userId}/{collectionId}/{document=**} {
+      allow read, write: if signedInAs(userId)
+        && collectionId != 'following'
+        && collectionId != 'followers'
+        && collectionId != 'blocked'
+        && collectionId != 'activityEvents'
+        && collectionId != 'notifications';
+    }
+
+    // Username reservations are readable to signed-in users for availability checks.
+    // The paired user profile write is required in the same atomic transaction.
+    match /usernames/{username} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != username;
+    }
+
+    match /leagueWeeks/{weekId}/batches/{batchId} {
+      function profileAfterJoin() {
+        return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+      }
+      function ownMemberAfterJoin() {
+        return existsAfter(/databases/$(database)/documents/leagueWeeks/$(weekId)/batches/$(batchId)/members/$(request.auth.uid));
+      }
+
+      // Batch metadata contains no learner-specific data. Authenticated users
+      // can discover open batches; leaderboard documents remain membership-gated.
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.memberCount == 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow update: if request.auth != null
+        && request.resource.data.tier == resource.data.tier
+        && request.resource.data.memberCount == resource.data.memberCount + 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow delete: if false;
+
+      match /members/{memberId} {
+        function isCurrentBatchMember() {
+          return request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        function joinsThisBatch() {
+          return request.auth != null
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        allow read: if request.auth != null && (memberId == request.auth.uid || isCurrentBatchMember());
+        allow create, update: if request.auth != null
+          && request.auth.uid == memberId
+          && joinsThisBatch();
+        allow delete: if false;
+      }
+    }
+
+    // Only the trusted Cloudflare Worker service account can access payments.
+    match /contributions/{contributionId} {
+      allow read, write: if false;
+    }
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Reports are write-only for verified learners; moderation access is reserved
+    // for trusted server-side tooling and never exposed to ordinary clients.
+    match /socialReports/{reportId} {
+      allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
+        && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is timestamp;
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)))
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.type in ['new_follower', 'activity_update']
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if verifiedSignedIn()
+        && signedInAs(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true;
+      allow delete: if verifiedSignedIn() && signedInAs(userId);
+    }
+
+    match /users/{userId}/{collectionId}/{document=**} {
+      allow read, write: if signedInAs(userId)
+        && collectionId != 'following'
+        && collectionId != 'followers'
+        && collectionId != 'blocked'
+        && collectionId != 'activityEvents'
+        && collectionId != 'notifications';
+    }
+
+    // Username reservations are readable to signed-in users for availability checks.
+    // The paired user profile write is required in the same atomic transaction.
+    match /usernames/{username} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == username;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != username;
+    }
+
+    match /leagueWeeks/{weekId}/batches/{batchId} {
+      function profileAfterJoin() {
+        return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+      }
+      function ownMemberAfterJoin() {
+        return existsAfter(/databases/$(database)/documents/leagueWeeks/$(weekId)/batches/$(batchId)/members/$(request.auth.uid));
+      }
+
+      // Batch metadata contains no learner-specific data. Authenticated users
+      // can discover open batches; leaderboard documents remain membership-gated.
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.memberCount == 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow update: if request.auth != null
+        && request.resource.data.tier == resource.data.tier
+        && request.resource.data.memberCount == resource.data.memberCount + 1
+        && request.resource.data.memberCount <= 20
+        && profileAfterJoin()
+        && ownMemberAfterJoin();
+      allow delete: if false;
+
+      match /members/{memberId} {
+        function isCurrentBatchMember() {
+          return request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        function joinsThisBatch() {
+          return request.auth != null
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.weekId == weekId
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/league/profile).data.batchId == batchId;
+        }
+        allow read: if request.auth != null && (memberId == request.auth.uid || isCurrentBatchMember());
+        allow create, update: if request.auth != null
+          && request.auth.uid == memberId
+          && joinsThisBatch();
+        allow delete: if false;
+      }
+    }
+
+    // Only the trusted Cloudflare Worker service account can access payments.
+    match /contributions/{contributionId} {
+      allow read, write: if false;
+    }
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Reports are write-only for verified learners; moderation access is reserved
+    // for trusted server-side tooling and never exposed to ordinary clients.
+    match /socialReports/{reportId} {
+      allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
+        && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is timestamp;
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)
         && (!data.keys().hasAny(['bio']) || (data.bio is string && data.bio.size() <= 160));
     }
 
