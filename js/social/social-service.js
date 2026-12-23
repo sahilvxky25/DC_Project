@@ -75,8 +75,9 @@ export async function publishMyPublicProfile() {
 
   const followerSnap = await getDocs(query(collection(db, 'users', session.uid, 'followers'), limit(20)));
   assertCurrentPublication(session);
+  const activityDay = Math.floor(Date.now() / 86400000);
   const followerNotifications = followerSnap.docs.map(item => ({
-    uid: item.id, ref: doc(notificationsRef(item.id))
+    uid: item.id, ref: doc(notificationsRef(item.id), 'activity_' + session.uid + '_' + activityDay)
   }));
   const publicData = {
     uid: session.uid,
@@ -109,6 +110,8 @@ export async function publishMyPublicProfile() {
     const ref = publicProfileRef(session.uid);
     const current = await tx.get(ref);
     assertCurrentPublication(session);
+    const noticeSnapshots = await Promise.all(followerNotifications.map(item => tx.get(item.ref)));
+    assertCurrentPublication(session);
     if (current.exists()) {
       const old = current.data();
       const fields = ['uid','username','fullName','xp','level','levelTitle','achievements','completedModules','leagueTier','leagueRank','leagueWeekId','weeklyXp','leagueBatchId','streak'];
@@ -130,7 +133,9 @@ export async function publishMyPublicProfile() {
           detail: item.event.detail, createdAt: serverTimestamp() });
       }
       if (committedEvents.length) {
-        for (const follower of followerNotifications) {
+        for (let index = 0; index < followerNotifications.length; index++) {
+          if (noticeSnapshots[index].exists()) continue;
+          const follower = followerNotifications[index];
           tx.set(follower.ref, {
             type: 'activity_update', actorUid: session.uid, actorUsername: publicData.username,
             message: 'shared new learning milestones', isRead: false, createdAt: serverTimestamp()
