@@ -90,7 +90,9 @@ export function renderCommunity(root, mode = 'discover', username = '') {
     try {
       const users = await getRelationshipList(kind);
       if (disposed) return;
-      content.innerHTML = `<h2 class="social-section-title">Your ${kind}</h2>${users.length ? `<div class="social-list">${users.map(item => profileCard(item, uid, kind === 'following')).join('')}</div>` : `<p class="social-empty">You don't have any ${kind} yet.</p>`}`;
+      const followStates = await Promise.all(users.map(item => isFollowing(item.uid)));
+      if (disposed) return;
+      content.innerHTML = `<h2 class="social-section-title">Your ${kind}</h2>${users.length ? `<div class="social-list">${users.map((item, index) => profileCard(item, uid, followStates[index])).join('')}</div>` : `<p class="social-empty">You don't have any ${kind} yet.</p>`}`;
       wireFollowButtons();
     } catch (error) { content.innerHTML = `<p class="social-error">${esc(error.message || 'Could not load this list.')}</p>`; }
   };
