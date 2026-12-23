@@ -33,7 +33,7 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'uid', 'username', 'usernameLower', 'fullName', 'xp', 'level', 'levelTitle',
         'achievements', 'completedModules', 'leagueTier', 'leagueRank',
-        'leagueWeekId', 'weeklyXp', 'streak', 'updatedAt'
+        'leagueWeekId', 'weeklyXp', 'streak', 'leagueBatchId', 'updatedAt'
       ])
       && data.uid is string
       && data.username is string
@@ -60,6 +60,7 @@ service cloud.firestore {
       && data.weeklyXp >= 0
       && data.streak is number
       && data.streak >= 0
+      && data.leagueBatchId is string
       && data.updatedAt is timestamp;
     }
 
