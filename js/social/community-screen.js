@@ -99,7 +99,6 @@ export function renderCommunity(root, mode = 'discover', username = '') {
 
   const renderPublicProfile = async name => {
     try {
-      await publishMyPublicProfile();
       const profile = await getPublicProfile(name);
       if (disposed) return;
       if (!profile) { content.innerHTML = '<p class="social-empty">This learner profile could not be found.</p>'; return; }
