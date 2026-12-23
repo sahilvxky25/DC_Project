@@ -21,7 +21,8 @@ service cloud.firestore {
         && data.username is string
         && data.usernameLower is string
         && data.username == data.usernameLower
-        && data.usernameLower.matches('^[a-z0-9_]{3,20}
+        && data.usernameLower.matches('^[a-z0-9_]{3,20}')
+        && (!data.keys().hasAny(['bio']) || (data.bio is string && data.bio.size() <= 160));
     }
 
     function validPublicProfile(data) {
