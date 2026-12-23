@@ -167,7 +167,7 @@ service cloud.firestore {
         && ((request.resource.data.type == 'new_follower'
           && notificationId == 'follower_' + request.auth.uid)
           || (request.resource.data.type == 'activity_update'
-          && notificationId.startsWith('activity_' + request.auth.uid + '_')
+          && notificationId.matches('^activity_' + request.auth.uid + '_[A-Za-z0-9_-]{20}')
           && notificationId.size() == ('activity_' + request.auth.uid + '_').size() + 20))
         && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
         && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
