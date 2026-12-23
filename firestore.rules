@@ -181,7 +181,8 @@ service cloud.firestore {
         && signedInAs(userId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
         && request.resource.data.isRead == true;
-      allow delete: if verifiedSignedIn() && signedInAs(userId);
+      allow delete: if verifiedSignedIn()
+        && (signedInAs(userId) || notificationId == 'follower_' + request.auth.uid);
     }
 
     match /users/{userId}/{collectionId}/{document=**} {
