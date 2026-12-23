@@ -248,6 +248,7 @@ export async function setBlocked(targetUid, shouldBlock = true) {
     const refs = [block, outgoing, incoming, reverseFollowing, reverseFollower];
     const snaps = await Promise.all(refs.map(ref => tx.get(ref)));
     if (shouldBlock) {
+      if (snaps[0].exists()) return;
       tx.set(block, { uid: targetUid, createdAt: serverTimestamp() });
       if (snaps[1].exists()) tx.delete(outgoing);
       if (snaps[2].exists()) tx.delete(incoming);
