@@ -25,7 +25,9 @@ function completedModules() {
   return Object.keys(P.stats || {})
     .filter(key => key.startsWith('q_') && Number(P.stats[key]) > 0)
     .map(key => key.slice(2))
-    .filter(id => DC.mods.some(module => module.id === id))
+    .map(id => DC.mods.find(module => module.id === id))
+    .filter(Boolean)
+    .map(module => ({ id: module.id, title: module.title }))
     .slice(0, 200);
 }
 
