@@ -5,6 +5,10 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
+    function verifiedSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
     function usernamePath(username) {
       return /databases/$(database)/documents/usernames/$(username);
     }
@@ -52,7 +56,7 @@ service cloud.firestore {
 
     // Signed-in users can view the deliberately limited public profile projection.
     match /publicProfiles/{userId} {
-      allow read: if request.auth != null;
+      allow read: if verifiedSignedIn();
       allow create, update: if signedInAs(userId)
         && validPublicProfile(request.resource.data)
         && request.resource.data.uid == userId;
@@ -69,28 +73,28 @@ service cloud.firestore {
     }
 
     match /users/{userId}/following/{targetUid} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
+      allow read: if verifiedSignedIn();
+      allow create: if verifiedSignedIn()
         && request.auth.uid == userId
         && targetUid != userId
         && request.resource.data.uid == targetUid
         && existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId))
         && exists(/databases/$(database)/documents/publicProfiles/$(targetUid));
-      allow delete: if request.auth != null
+      allow delete: if verifiedSignedIn()
         && request.auth.uid == userId
         && !existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId));
       allow update: if false;
     }
 
     match /users/{userId}/followers/{followerUid} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
+      allow read: if verifiedSignedIn();
+      allow create: if verifiedSignedIn()
         && request.auth.uid == followerUid
         && followerUid != userId
         && request.resource.data.uid == followerUid
         && existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId))
         && exists(/databases/$(database)/documents/publicProfiles/$(userId));
-      allow delete: if request.auth != null
+      allow delete: if verifiedSignedIn()
         && request.auth.uid == followerUid
         && !existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId));
       allow update: if false;
