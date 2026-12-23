@@ -164,6 +164,10 @@ export function route() {
         <p>Essential browser storage supports core functionality, session-related state, preferences and cached learning progress. Your optional analytics choice is saved under <code>bitsecure.cookieConsent.v1</code>. The current consent component does not load an analytics or marketing tracker. You can reopen your choices using Cookie Settings in the footer. Clearing browser storage may remove local cache and preferences.</p>
       </section>
       <section class="info-section">
+        <h2>Community profiles</h2>
+        <p>When you use the signed-in BitSecure Community, your username, display name, XP and level, earned badges, completed modules, weekly league tier and rank, and learning streak are visible to other signed-in learners. Guest accounts cannot search or follow learners. Email addresses, quiz answers and private learning history are not included in public profiles.</p>
+      </section>
+      <section class="info-section">
         <h2>Sharing, retention and security</h2>
         <p>We do not sell personal information. Information is processed by the service providers above where needed to operate BitSecure, or disclosed when required by law or to protect users and the platform. Account progress may remain in Firestore while associated with your account; browser data remains until cleared. No fixed retention period or absolute security guarantee is made.</p>
       </section>
