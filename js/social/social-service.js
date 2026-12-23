@@ -184,9 +184,8 @@ export async function setFollowing(targetUid, shouldFollow) {
   const ownBlock = blockedRef(user.uid, targetUid), theirBlock = blockedRef(targetUid, user.uid);
   const notification = doc(notificationsRef(targetUid), 'follower_' + user.uid);
   await runTransaction(db, async tx => {
-    const [outSnap, inSnap, ownBlocked, theirBlocked, targetProfile, noticeSnap] = await Promise.all([
-      tx.get(outgoing), tx.get(incoming), tx.get(ownBlock), tx.get(theirBlock),
-      tx.get(publicProfileRef(targetUid)), tx.get(notification)
+    const [outSnap, inSnap, ownBlocked, theirBlocked, targetProfile] = await Promise.all([
+      tx.get(outgoing), tx.get(incoming), tx.get(ownBlock), tx.get(theirBlock), tx.get(publicProfileRef(targetUid))
     ]);
     if (shouldFollow) {
       if (ownBlocked.exists() || theirBlocked.exists()) throw new Error('This learner relationship is unavailable.');
@@ -194,7 +193,7 @@ export async function setFollowing(targetUid, shouldFollow) {
       if (outSnap.exists() && inSnap.exists()) return;
       tx.set(outgoing, { uid: targetUid, followedAt: serverTimestamp() });
       tx.set(incoming, { uid: user.uid, followedAt: serverTimestamp() });
-      if (!noticeSnap.exists()) tx.set(notification, {
+      tx.set(notification, {
         type: 'new_follower', actorUid: user.uid,
         actorUsername: user.displayName || 'A BitSecure learner',
         message: 'started following you', isRead: false, createdAt: serverTimestamp()
@@ -202,10 +201,12 @@ export async function setFollowing(targetUid, shouldFollow) {
     } else {
       if (!outSnap.exists() && !inSnap.exists()) return;
       tx.delete(outgoing); tx.delete(incoming);
+      tx.delete(notification);
     }
   });
   return Boolean(shouldFollow);
 }
+
 export async function getRelationshipList(kind) {
   const user = requireSignedIn();
   if (!['followers', 'following'].includes(kind)) throw new Error('Unknown relationship list.');
