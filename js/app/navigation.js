@@ -75,9 +75,19 @@ export function setStage(id) {
  * Renders the breadcrumb trail in the top bar.
  */
 export function crumbs(parts) {
-  $('#crumbs').innerHTML = parts
-    .map((p, i) =>
-      i === parts.length - 1 ? `<b aria-current="page">${p}</b>` : `<span>${p}</span>`
-    )
-    .join('<i>/</i>');
+  const root = $('#crumbs');
+  if (!root) return;
+  root.replaceChildren();
+  parts.forEach((part, index) => {
+    if (index > 0) {
+      const separator = document.createElement('i');
+      separator.textContent = '/';
+      root.append(separator);
+    }
+    const item = document.createElement(index === parts.length - 1 ? 'b' : 'span');
+    if (index === parts.length - 1) item.setAttribute('aria-current', 'page');
+    // Breadcrumb labels are always rendered as text, never interpreted as HTML.
+    item.textContent = String(part ?? '');
+    root.append(item);
+  });
 }
