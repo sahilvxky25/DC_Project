@@ -130,7 +130,10 @@ service cloud.firestore {
       allow create: if verifiedSignedIn()
         && signedInAs(userId)
         && blockedUid != userId
-        && request.resource.data.uid == blockedUid;
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'createdAt'])
+        && request.resource.data.uid == blockedUid
+        && request.resource.data.createdAt is timestamp;
       allow delete: if verifiedSignedIn() && signedInAs(userId);
       allow update: if false;
     }
@@ -142,6 +145,8 @@ service cloud.firestore {
           || exists(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid)));
       allow create: if verifiedSignedIn()
         && signedInAs(userId)
+        && request.resource.data.keys().hasOnly(['actorUid', 'type', 'title', 'detail', 'createdAt'])
+        && request.resource.data.keys().hasAll(['actorUid', 'type', 'title', 'detail', 'createdAt'])
         && request.resource.data.actorUid == userId
         && request.resource.data.type in ['module_completed', 'badge_earned', 'level_up', 'streak_milestone']
         && request.resource.data.title is string
@@ -157,6 +162,9 @@ service cloud.firestore {
     match /users/{userId}/notifications/{notificationId} {
       allow read: if verifiedSignedIn() && signedInAs(userId);
       allow create: if verifiedSignedIn()
+        && notificationId == 'follower_' + request.auth.uid
+        && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
+        && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
         && request.resource.data.actorUid == request.auth.uid
         && request.resource.data.type == 'new_follower'
         && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
@@ -253,6 +261,8 @@ service cloud.firestore {
     // for trusted server-side tooling and never exposed to ordinary clients.
     match /socialReports/{reportId} {
       allow create: if verifiedSignedIn()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt'])
         && request.resource.data.reporterUid == request.auth.uid
         && request.resource.data.targetUid is string
         && request.resource.data.targetUid != request.auth.uid
