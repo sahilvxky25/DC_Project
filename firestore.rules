@@ -249,6 +249,7 @@ service cloud.firestore {
         && request.resource.data.reporterUid == request.auth.uid
         && request.resource.data.targetUid is string
         && request.resource.data.targetUid != request.auth.uid
+        && reportId == request.auth.uid + '_' + request.resource.data.targetUid
         && request.resource.data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate', 'other']
         && request.resource.data.details is string
         && request.resource.data.details.size() <= 500
