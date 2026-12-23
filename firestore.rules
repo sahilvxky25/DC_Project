@@ -148,7 +148,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['actorUid', 'type', 'title', 'detail', 'createdAt'])
         && request.resource.data.keys().hasAll(['actorUid', 'type', 'title', 'detail', 'createdAt'])
         && request.resource.data.actorUid == userId
-        && request.resource.data.type in ['module_completed', 'badge_earned', 'level_up', 'streak_milestone']
+        && request.resource.data.type in ['module_completed', 'badge_earned', 'level_up', 'streak_milestone', 'league_result']
         && request.resource.data.title is string
         && request.resource.data.title.size() <= 100
         && request.resource.data.detail is string
@@ -166,7 +166,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
         && request.resource.data.keys().hasAll(['type', 'actorUid', 'actorUsername', 'message', 'isRead', 'createdAt'])
         && request.resource.data.actorUid == request.auth.uid
-        && request.resource.data.type == 'new_follower'
+        && request.resource.data.type in ['new_follower', 'activity_update']
         && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/following/$(userId))
         && request.resource.data.isRead == false
         && request.resource.data.createdAt is timestamp;
