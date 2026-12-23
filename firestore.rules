@@ -167,7 +167,7 @@ service cloud.firestore {
     match /users/{userId}/{collectionId}/{document=**} {
       allow read, write: if signedInAs(userId)
         && collectionId != 'following'
-        && collectionId != 'followers';
+        && collectionId != 'followers'\n        && collectionId != 'blocked'\n        && collectionId != 'activityEvents'\n        && collectionId != 'notifications';
     }
 
     // Username reservations are readable to signed-in users for availability checks.
