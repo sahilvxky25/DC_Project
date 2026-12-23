@@ -156,9 +156,11 @@ export async function setFollowing(targetUid, shouldFollow) {
   if (!safeUid(targetUid) || targetUid === user.uid) throw new Error('You cannot follow your own account.');
   const outgoing = followingRef(user.uid, targetUid), incoming = followersRef(targetUid, user.uid);
   const ownBlock = blockedRef(user.uid, targetUid), theirBlock = blockedRef(targetUid, user.uid);
+  const notification = doc(notificationsRef(targetUid), 'follower_' + user.uid);
   await runTransaction(db, async tx => {
-    const [outSnap, inSnap, ownBlocked, theirBlocked, targetProfile] = await Promise.all([
-      tx.get(outgoing), tx.get(incoming), tx.get(ownBlock), tx.get(theirBlock), tx.get(publicProfileRef(targetUid))
+    const [outSnap, inSnap, ownBlocked, theirBlocked, targetProfile, noticeSnap] = await Promise.all([
+      tx.get(outgoing), tx.get(incoming), tx.get(ownBlock), tx.get(theirBlock),
+      tx.get(publicProfileRef(targetUid)), tx.get(notification)
     ]);
     if (shouldFollow) {
       if (ownBlocked.exists() || theirBlocked.exists()) throw new Error('This learner relationship is unavailable.');
