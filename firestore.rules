@@ -44,8 +44,8 @@ service cloud.firestore {
         && data.xp is number && data.xp >= 0
         && data.level is number && data.level >= 1
         && data.levelTitle is string
-        && data.achievements is list
-        && data.completedModules is list
+        && data.achievements is list && data.achievements.size() <= 100
+        && data.completedModules is list && data.completedModules.size() <= 200
         && data.leagueTier is string
         && data.leagueRank is number && data.leagueRank >= 0
         && data.leagueWeekId is string
@@ -57,9 +57,11 @@ service cloud.firestore {
     // Signed-in users can view the deliberately limited public profile projection.
     match /publicProfiles/{userId} {
       allow read: if verifiedSignedIn();
-      allow create, update: if signedInAs(userId)
+      allow create, update: if verifiedSignedIn()
+        && signedInAs(userId)
         && validPublicProfile(request.resource.data)
-        && request.resource.data.uid == userId;
+        && request.resource.data.uid == userId
+        && get(/databases/$(database)/documents/users/$(userId)).data.usernameLower == request.resource.data.username;
       allow delete: if false;
     }
 
