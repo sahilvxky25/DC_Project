@@ -1,7 +1,7 @@
 /** Signed-in BitSecure learner discovery, public profiles and follow relationships. */
 import { auth, db } from '../auth/firebase-client.js';
 import {
-  collection, doc, getDoc, getDocs, limit, orderBy, query, runTransaction,
+  collection, doc, getDoc, getDocs, getCountFromServer, limit, orderBy, query, runTransaction,
   serverTimestamp, startAt, endAt
 } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js';
 import { P } from '../core/storage.js';
@@ -141,8 +141,8 @@ export async function getRelationshipList(kind) {
 export async function getFollowCounts(uid) {
   requireSignedIn();
   const [followers, following] = await Promise.all([
-    getDocs(query(collection(db, 'users', uid, 'followers'), limit(500))),
-    getDocs(query(collection(db, 'users', uid, 'following'), limit(500)))
+    getCountFromServer(collection(db, 'users', uid, 'followers')),
+    getCountFromServer(collection(db, 'users', uid, 'following'))
   ]);
-  return { followers: followers.size, following: following.size };
+  return { followers: followers.data().count, following: following.data().count };
 }
