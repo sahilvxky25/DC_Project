@@ -81,6 +81,7 @@ export async function publishMyPublicProfile() {
     username: String(identity.usernameLower).toLowerCase(),
     usernameLower: String(identity.usernameLower).toLowerCase(),
     fullName: String(identity.fullName || user.displayName || 'BitSecure learner').slice(0, 60),
+    bio: String(identity.bio || '').trim().slice(0, 160),
     xp, level: level.n, levelTitle: level.title,
     achievements: earnedBadges(progress),
     completedModules: completedModules(progress),
@@ -109,7 +110,7 @@ export async function publishMyPublicProfile() {
     assertCurrentPublication(session);
     if (current.exists()) {
       const old = current.data();
-      const fields = ['uid','username','fullName','xp','level','levelTitle','achievements','completedModules','leagueTier','leagueRank','leagueWeekId','weeklyXp','leagueBatchId','streak'];
+      const fields = ['uid','username','fullName','bio','xp','level','levelTitle','achievements','completedModules','leagueTier','leagueRank','leagueWeekId','weeklyXp','leagueBatchId','streak'];
       if (JSON.stringify(fields.map(key => publicData[key])) === JSON.stringify(fields.map(key => old[key]))) return;
 
       const oldModules = new Set((old.completedModules || []).map(item => typeof item === 'string' ? item : item.id));
@@ -144,6 +145,12 @@ export async function publishMyPublicProfile() {
   return publicData;
 }
 
+export async function updateMyProfileBio(value) {
+  const user = requireSignedIn();
+  const bio = String(value || '').trim().slice(0, 160);
+  await updateDoc(doc(db, 'users', user.uid), { bio });
+  return publishMyPublicProfile();
+}
 export async function searchLearners(value, max = 20) {
   requireSignedIn();
   const username = String(value || '').trim().replace(/^@/, '').toLowerCase();
