@@ -14,6 +14,7 @@ const SITE_PAGES = [
   ['Recently Viewed', 'Return to modules you opened recently', '#/recent'],
   ['Mistake Notebook', 'Review incorrect quiz answers and practise weak topics', '#/mistakes'],
   ['Profile', 'Your account, learning progress and achievements', '#/profile'],
+  ['Community', 'Find learners by username, follow them and view public learning profiles', '#/community'],
   ['Daily Challenge', 'Open the daily learning challenge', '#/daily'],
   ['About Us', 'Learn about the BitSecure project', '#/about'],
   ['Support Us', 'Ways to support the project', '#/support'],
