@@ -97,7 +97,7 @@ export async function publishMyPublicProfile() {
   const candidates = [
     ...publicData.completedModules.map(item => ({ type: 'module_completed', title: 'Completed a learning module', detail: item.title, key: item.id })),
     ...publicData.achievements.map(item => ({ type: 'badge_earned', title: 'Earned a new badge', detail: item.name, key: item.id }))
-  ].slice(0, 25).map(event => ({ ref: eventRef(session.uid), event }));
+  ].map(event => ({ ref: eventRef(session.uid), event }));
   const levelEvent = { ref: eventRef(session.uid), event: { type: 'level_up', title: 'Reached a new level', detail: 'Level ' + level.n + ' · ' + level.title } };
   const leagueEvent = { ref: eventRef(session.uid), event: { type: 'league_result', title: 'Weekly league position updated', detail: 'Current rank #' + (Number(publicData.leagueRank) || '—') } };
   const streakEvent = { ref: eventRef(session.uid), event: { type: 'streak_milestone', title: 'Reached a learning streak milestone', detail: publicData.streak + ' consecutive days' } };
@@ -123,7 +123,7 @@ export async function publishMyPublicProfile() {
       const oldStreak = Number(old.streak) || 0;
       if (publicData.streak >= 7 && Math.floor(publicData.streak / 7) > Math.floor(oldStreak / 7)) newEvents.push(streakEvent);
 
-      const committedEvents = newEvents.slice(0, 25);
+      const committedEvents = newEvents;
       for (const item of committedEvents) {
         tx.set(item.ref, { actorUid: session.uid, type: item.event.type, title: item.event.title,
           detail: item.event.detail, createdAt: serverTimestamp() });
