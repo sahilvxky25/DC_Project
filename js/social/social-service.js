@@ -165,6 +165,18 @@ export async function getRelationshipList(kind) {
   return records.filter(Boolean);
 }
 
+/** Return the latest published learning snapshots for followed learners. */
+export async function getFollowingActivity() {
+  const profiles = await getRelationshipList('following');
+  return profiles
+    .filter(profile => profile && profile.uid && profile.updatedAt)
+    .sort((a, b) => {
+      const time = value => typeof value?.toMillis === 'function' ? value.toMillis() : 0;
+      return time(b.updatedAt) - time(a.updatedAt);
+    })
+    .slice(0, 100);
+}
+
 export async function getFollowCounts(uid) {
   requireSignedIn();
   const [followers, following] = await Promise.all([
