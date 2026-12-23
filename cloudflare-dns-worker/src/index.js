@@ -368,6 +368,7 @@ async function deleteAccount(request,env,headers) {
     await removeLeagueMemberships(env,identity.localId);
     await anonymizeContributions(env,identity.localId,identity.email||"");
     await releaseUsernameReservation(env,identity.localId);
+    await firestoreDeleteTree(env,"publicProfiles/"+identity.localId);
     await firestoreDeleteTree(env,"users/"+identity.localId);
     await deleteFirebaseAccount(env,idToken);
     return jsonResponse({deleted:true},200,headers);
