@@ -4,7 +4,7 @@ import {
   collection, doc, getDoc, getDocs, getCountFromServer, limit, orderBy, query, runTransaction,
   serverTimestamp, startAt, endAt
 } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js';
-import { P } from '../core/storage.js';
+import { captureProgressSession, isProgressSessionCurrent } from '../core/storage.js';
 import { BADGES } from '../game/store.js';
 import { levelFor } from '../game/rules.js';
 import { getLeagueSnapshot } from '../game/league-service.js';
@@ -21,9 +21,9 @@ function requireSignedIn() {
   return user;
 }
 
-function completedModules() {
-  return Object.keys(P.stats || {})
-    .filter(key => key.startsWith('q_') && Number(P.stats[key]) > 0)
+function completedModules(progress) {
+  return Object.keys(progress.stats || {})
+    .filter(key => key.startsWith('q_') && Number(progress.stats[key]) > 0)
     .map(key => key.slice(2))
     .map(id => DC.mods.find(module => module.id === id))
     .filter(Boolean)
@@ -31,9 +31,9 @@ function completedModules() {
     .slice(0, 200);
 }
 
-function earnedBadges() {
-  return Object.keys(P.ach || {})
-    .filter(key => key.startsWith('g_') && P.ach[key])
+function earnedBadges(progress) {
+  return Object.keys(progress.ach || {})
+    .filter(key => key.startsWith('g_') && progress.ach[key])
     .map(key => {
       const id = key.slice(2);
       const badge = BADGES[id];
@@ -43,18 +43,37 @@ function earnedBadges() {
     .slice(0, 100);
 }
 
+function assertCurrentPublication(session) {
+  if (!isProgressSessionCurrent(session) || auth.currentUser?.uid !== session.uid) {
+    throw new Error('Public profile publication cancelled because the active account session changed.');
+  }
+}
+
 /** Publish only the explicitly selected social fields; never email, quiz answers or history. */
 export async function publishMyPublicProfile() {
   const user = requireSignedIn();
+  // Snapshot account-owned state and generation synchronously, before the first await.
+  const session = captureProgressSession();
+  assertCurrentPublication(session);
+  const progress = session.progress;
   const identitySnap = await getDoc(doc(db, 'users', user.uid));
+  assertCurrentPublication(session);
   if (!identitySnap.exists()) throw new Error('Your BitSecure username is not set up yet.');
   const identity = identitySnap.data();
   if (!identity.usernameLower) throw new Error('Set a username before using the community.');
 
-  const totalXp = Math.max(0, Number(P.stats?.xp) || 0);
+  const totalXp = Math.max(0, Number(progress.stats?.xp) || 0);
   const level = levelFor(totalXp);
   let league = null;
-  try { league = await getLeagueSnapshot(); } catch (error) { /* League membership is optional. */ }
+  try {
+    league = await getLeagueSnapshot();
+    assertCurrentPublication(session);
+    if (league?.uid && league.uid !== session.uid) throw new Error('League snapshot belongs to another account.');
+  } catch (error) {
+    assertCurrentPublication(session);
+    // League membership is optional; only suppress league-fetch errors for this same session.
+    league = null;
+  }
 
   const publicData = {
     uid: user.uid,
@@ -64,25 +83,31 @@ export async function publishMyPublicProfile() {
     xp: totalXp,
     level: level.n,
     levelTitle: level.title,
-    achievements: earnedBadges(),
-    completedModules: completedModules(),
+    achievements: earnedBadges(progress),
+    completedModules: completedModules(progress),
     leagueTier: league?.league?.name || league?.tier || '',
     leagueRank: Number(league?.rank) || 0,
     leagueWeekId: league?.weekId || '',
     weeklyXp: Number(league?.weeklyXp) || 0,
-    streak: Math.max(0, Number(P.stats?.streak) || 0),
+    streak: Math.max(0, Number(progress.stats?.streak) || 0),
     updatedAt: serverTimestamp()
   };
+  assertCurrentPublication(session);
   await runTransaction(db, async tx => {
-    const ref = publicProfileRef(user.uid);
+    // Firestore may retry this callback; validate the same generation on every attempt.
+    assertCurrentPublication(session);
+    const ref = publicProfileRef(session.uid);
     const current = await tx.get(ref);
+    assertCurrentPublication(session);
     if (current.exists()) {
       const old = current.data();
       const fields = ['uid', 'username', 'fullName', 'xp', 'level', 'levelTitle', 'achievements', 'completedModules', 'leagueTier', 'leagueRank', 'leagueWeekId', 'weeklyXp', 'streak'];
       if (JSON.stringify(fields.map(key => publicData[key])) === JSON.stringify(fields.map(key => old[key]))) return;
     }
+    assertCurrentPublication(session);
     tx.set(ref, publicData, { merge: true });
   });
+  assertCurrentPublication(session);
   return publicData;
 }
 
