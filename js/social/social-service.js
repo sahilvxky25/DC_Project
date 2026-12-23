@@ -1,8 +1,8 @@
 /** Verified learner discovery, social relationships, activity, notifications and safety. */
 import { auth, db } from '../auth/firebase-client.js';
 import {
-  addDoc, collection, doc, getDoc, getDocs, getCountFromServer, limit, orderBy, query,
-  runTransaction, serverTimestamp, startAt, endAt, updateDoc, where
+  collection, doc, getDoc, getDocs, getCountFromServer, limit, orderBy, query,
+  runTransaction, serverTimestamp, startAt, endAt, setDoc, updateDoc, where
 } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js';
 import { captureProgressSession, isProgressSessionCurrent } from '../core/storage.js';
 import { BADGES } from '../game/store.js';
@@ -166,7 +166,7 @@ export async function setFollowing(targetUid, shouldFollow) {
       if (outSnap.exists() && inSnap.exists()) return;
       tx.set(outgoing, { uid: targetUid, followedAt: serverTimestamp() });
       tx.set(incoming, { uid: user.uid, followedAt: serverTimestamp() });
-      tx.set(doc(notificationsRef(targetUid)), {
+      if (!noticeSnap.exists()) tx.set(notification, {
         type: 'new_follower', actorUid: user.uid,
         actorUsername: user.displayName || 'A BitSecure learner',
         message: 'started following you', isRead: false, createdAt: serverTimestamp()
@@ -259,7 +259,7 @@ export async function reportLearner(targetUid, reason, details = '') {
   const user = requireSignedIn();
   if (!safeUid(targetUid) || targetUid === user.uid) throw new Error('Invalid learner to report.');
   if (!['spam', 'harassment', 'impersonation', 'inappropriate', 'other'].includes(reason)) throw new Error('Choose a valid report reason.');
-  await addDoc(collection(db, 'socialReports'), {
+  await setDoc(doc(db, 'socialReports', user.uid + '_' + targetUid), {
     reporterUid: user.uid, targetUid, reason, details: String(details || '').trim().slice(0, 500),
     status: 'open', createdAt: serverTimestamp()
   });
