@@ -101,8 +101,15 @@ export function renderCommunity(root, mode = 'discover', username = '') {
       content.innerHTML = '<h2 class="social-section-title">Learning activity</h2><p class="social-empty">No activity yet. Follow learners to see newly completed modules, badges, levels and streak milestones.</p>';
       return;
     }
-    content.innerHTML = '<h2 class="social-section-title">Learning activity</h2><p class="social-hint">Recent milestones shared by learners you follow.</p><div class="social-activity-list">' +
-      events.map(item => `<article class="social-activity-card"><div class="social-activity-top"><div class="social-avatar" aria-hidden="true">${avatar(item.profile)}</div><div class="social-user-copy"><a class="social-user-name" href="#/user/${encodeURIComponent(item.profile.username)}">${esc(item.profile.fullName || item.profile.username)}</a><span>@${esc(item.profile.username)} · ${esc(fmtDate(item.createdAt))}</span></div></div><p class="social-activity-summary">${esc(item.title || 'Learning milestone')}</p><p class="social-activity-detail">${esc(item.detail || '')}</p></article>`).join('') + '</div>';
+    let visible = 10;
+    const draw = () => {
+      const shown = events.slice(0, visible);
+      content.innerHTML = '<h2 class="social-section-title">Learning activity</h2><p class="social-hint">Recent milestones shared by learners you follow.</p><div class="social-activity-list">' +
+        shown.map(item => `<article class="social-activity-card"><div class="social-activity-top"><div class="social-avatar" aria-hidden="true">${avatar(item.profile)}</div><div class="social-user-copy"><a class="social-user-name" href="#/user/${encodeURIComponent(item.profile.username)}">${esc(item.profile.fullName || item.profile.username)}</a><span>@${esc(item.profile.username)} · ${esc(fmtDate(item.createdAt))}</span></div></div><p class="social-activity-summary">${esc(item.title || 'Learning milestone')}</p><p class="social-activity-detail">${esc(item.detail || '')}</p></article>`).join('') + '</div>' +
+        (visible < events.length ? '<button class="btn ghost social-load-more" id="social-activity-more" type="button">Load more</button>' : '');
+      $('#social-activity-more', content)?.addEventListener('click', () => { visible = Math.min(visible + 10, events.length); draw(); });
+    };
+    draw();
   };
   const renderLeaderboard = async () => {
     content.innerHTML = '<h2 class="social-section-title">Learner leaderboard</h2><p class="social-loading">Loading rankings…</p>';
