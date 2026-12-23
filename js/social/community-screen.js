@@ -2,7 +2,7 @@
 import { auth } from '../auth/firebase-client.js';
 import { $, esc } from '../core/utils.js';
 import {
-  getFollowCounts, getPublicProfile, getRelationshipList, isFollowing,
+  getFollowCounts, getFollowingActivity, getPublicProfile, getRelationshipList, isFollowing,
   publishMyPublicProfile, searchLearners, setFollowing
 } from './social-service.js';
 
@@ -23,12 +23,13 @@ export function renderCommunity(root, mode = 'discover', username = '') {
   if (!auth.currentUser?.emailVerified) return locked(root);
   let disposed = false;
   let searchTimer = null;
-  let activeMode = ['followers', 'following'].includes(mode) ? mode : 'discover';
+  let activeMode = ['activity', 'followers', 'following'].includes(mode) ? mode : 'discover';
   const uid = auth.currentUser.uid;
   root.innerHTML = `
     <section class="social-page">
       <header class="social-hero"><span class="info-kicker">BITSECURE COMMUNITY</span><h1>Learn together<span>.</span></h1><p class="info-lead">Discover learners by username, follow their journey and celebrate progress.</p></header>
       <nav class="social-tabs" aria-label="Community sections">
+        <a href="#/community/activity" class="${activeMode === 'activity' ? 'active' : ''}">Activity</a>
         <a href="#/community" class="${activeMode === 'discover' ? 'active' : ''}">Discover</a>
         <a href="#/community/followers" class="${activeMode === 'followers' ? 'active' : ''}">Followers</a>
         <a href="#/community/following" class="${activeMode === 'following' ? 'active' : ''}">Following</a>
@@ -97,6 +98,30 @@ export function renderCommunity(root, mode = 'discover', username = '') {
     } catch (error) { content.innerHTML = `<p class="social-error">${esc(error.message || 'Could not load this list.')}</p>`; }
   };
 
+  const renderActivity = async () => {
+    content.innerHTML = '<h2 class="social-section-title">Learning activity</h2><p class="social-hint">Recent learning updates shared by learners you follow.</p><p class="social-loading">Loading activity…</p>';
+    try {
+      const updates = await getFollowingActivity();
+      if (disposed) return;
+      if (!updates.length) {
+        content.innerHTML = '<h2 class="social-section-title">Learning activity</h2><p class="social-empty">No learning updates yet. Follow learners from Discover to see their shared progress here.</p>';
+        return;
+      }
+      let visibleCount = 10;
+      const renderItems = () => {
+        const items = updates.slice(0, visibleCount);
+        content.innerHTML = '<h2 class="social-section-title">Learning activity</h2><p class="social-hint">This feed shows each learner’s latest published progress snapshot, not a complete event history.</p><div class="social-activity-list">' + items.map(profile => {
+          const modules = (profile.completedModules || []).slice(-2).map(item => esc(typeof item === 'string' ? item : (item.title || item.id || 'Module')));
+          const badges = (profile.achievements || []).length;
+          const timestamp = profile.updatedAt && typeof profile.updatedAt.toDate === 'function' ? profile.updatedAt.toDate() : null;
+          const date = timestamp && !Number.isNaN(timestamp.getTime()) ? timestamp.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Recently updated';
+          return '<article class="social-activity-card"><div class="social-activity-top"><div class="social-avatar" aria-hidden="true">' + esc((profile.fullName || profile.username || 'B').slice(0, 1).toUpperCase()) + '</div><div class="social-user-copy"><a class="social-user-name" href="#/user/' + encodeURIComponent(profile.username) + '">' + esc(profile.fullName || profile.username) + '</a><span>@' + esc(profile.username) + ' · ' + esc(date) + '</span></div><span class="social-you">Following</span></div><p class="social-activity-summary">Shared an updated learning snapshot</p><div class="social-activity-stats"><span><strong>' + (Number(profile.xp) || 0) + '</strong> XP</span><span><strong>Lv ' + (Number(profile.level) || 1) + '</strong></span><span><strong>' + badges + '</strong> badges</span><span><strong>' + (Number(profile.streak) || 0) + '</strong> day streak</span></div>' + (modules.length ? '<p class="social-activity-detail">Completed modules: ' + modules.join(' · ') + '</p>' : '') + '</article>';
+        }).join('') + '</div>' + (visibleCount < updates.length ? '<button class="btn ghost social-load-more" id="social-load-more" type="button">Load more</button>' : '');
+        $('#social-load-more', content)?.addEventListener('click', () => { visibleCount = Math.min(visibleCount + 10, updates.length); renderItems(); });
+      };
+      renderItems();
+    } catch (error) { if (!disposed) content.innerHTML = '<p class="social-error" role="alert">' + esc(error.message || 'Could not load learning activity.') + '</p>'; }
+  };
   const renderPublicProfile = async name => {
     try {
       const profile = await getPublicProfile(name);
@@ -122,6 +147,7 @@ export function renderCommunity(root, mode = 'discover', username = '') {
     try {
       await publishMyPublicProfile();
       if (mode === 'user') await renderPublicProfile(username);
+      else if (activeMode === 'activity') await renderActivity();
       else if (activeMode === 'discover') await renderDiscover('');
       else await renderList(activeMode);
     } catch (error) {
