@@ -124,7 +124,19 @@ export function route() {
     setStage('info-page');
     const page = $('#info-page');
     if (kind === 'user') {
-      const username = decodeURIComponent(arg || '');
+      let username = '';
+      try {
+        username = decodeURIComponent(arg || '');
+      } catch {
+        location.hash = '#/community';
+        return;
+      }
+      // Validate before the breadcrumb sink and before renderCommunity's auth gate.
+      // Usernames are case-insensitive and follow the same 3-20 character policy as signup.
+      if (!/^[a-z0-9_]{3,20}$/i.test(username)) {
+        location.hash = '#/community';
+        return;
+      }
       crumbs(['Community', '@' + username]);
       document.title = '@' + username + ' · BitSecure';
       cleanup = renderCommunity(page, 'user', username);
