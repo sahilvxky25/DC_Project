@@ -336,6 +336,75 @@ getRedirectResult(auth).catch(error => {
   googleSignInBtn.disabled = false;
 });
 
+
+// Cloudflare Turnstile protects account creation and password-reset requests.
+// Replace the public site key with the key for bitsecure-ten.vercel.app.
+const TURNSTILE_SITE_KEY = 'REPLACE_WITH_CLOUDFLARE_TURNSTILE_SITE_KEY';
+const TURNSTILE_VERIFY_URL = RAZORPAY_API_BASE_URL + '/api/verify-turnstile';
+const turnstileContainer = document.getElementById('turnstile-widget');
+const turnstilePanel = document.getElementById('turnstile-panel');
+let turnstileWidgetId = null;
+let turnstileToken = '';
+let turnstileScriptPromise = null;
+
+function loadTurnstile() {
+  if (window.turnstile) return Promise.resolve(window.turnstile);
+  if (!turnstileScriptPromise) {
+    turnstileScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.defer = true;
+      script.onload = () => window.turnstile ? resolve(window.turnstile) : reject(new Error('Turnstile did not load.'));
+      script.onerror = () => reject(new Error('Security check could not load. Check your connection and retry.'));
+      document.head.appendChild(script);
+    });
+  }
+  return turnstileScriptPromise;
+}
+
+async function showTurnstile() {
+  turnstilePanel.hidden = false;
+  if (!TURNSTILE_SITE_KEY || TURNSTILE_SITE_KEY.startsWith('REPLACE_')) {
+    throw new Error('Security verification is not configured yet. Please contact the site administrator.');
+  }
+  const turnstile = await loadTurnstile();
+  if (turnstileWidgetId === null) {
+    turnstileWidgetId = turnstile.render(turnstileContainer, {
+      sitekey: TURNSTILE_SITE_KEY,
+      theme: 'auto',
+      size: 'flexible',
+      callback: token => { turnstileToken = token; },
+      'expired-callback': () => { turnstileToken = ''; },
+      'error-callback': () => { turnstileToken = ''; }
+    });
+  } else {
+    turnstile.reset(turnstileWidgetId);
+    turnstileToken = '';
+  }
+}
+
+async function verifyTurnstile(action) {
+  if (!turnstileToken) throw new Error('Complete the security check before continuing.');
+  const token = turnstileToken;
+  turnstileToken = '';
+  if (window.turnstile && turnstileWidgetId !== null) window.turnstile.reset(turnstileWidgetId);
+  let response;
+  try {
+    response = await fetch(TURNSTILE_VERIFY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, action })
+    });
+  } catch {
+    throw new Error('Could not verify the security check. Check your connection and try again.');
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.success !== true) {
+    throw new Error(result.error || 'Security verification failed. Please complete the check again.');
+  }
+}
+
 function validEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
@@ -412,6 +481,7 @@ loginForm.addEventListener('submit', async event => {
   showAuthLoading(authMode === 'signup' ? 'Creating your account...' : 'Signing in...');
   try {
     if (authMode === 'signup') {
+      await verifyTurnstile('signup');
       const credential = await createUserWithEmailAndPassword(auth, email, password);
       try {
         await updateProfile(credential.user, { displayName: name });
@@ -475,6 +545,9 @@ forgotPasswordLink.addEventListener('click', async event => {
   forgotPasswordLink.setAttribute('aria-disabled', 'true');
   try {
     await sendPasswordResetEmail(auth, email);
+    await showTurnstile();
+    await verifyTurnstile('password_reset');
+    await sendPasswordResetEmail(auth, email);
     setMessage('If an account exists for this email, a password-reset message will be sent.', 'success');
   } catch (error) {
     if (error?.code === 'auth/unauthorized-domain' ||
@@ -483,8 +556,7 @@ forgotPasswordLink.addEventListener('click', async event => {
         error?.code === 'auth/network-request-failed') {
       setMessage(friendlyError(error));
     } else {
-      // Do not reveal whether a particular email address has an account.
-      setMessage('If an account exists for this email, a password-reset message will be sent.', 'success');
+      setMessage(error?.message || 'If an account exists for this email, a password-reset message will be sent.');
     }
   } finally {
     forgotPasswordLink.removeAttribute('aria-disabled');
