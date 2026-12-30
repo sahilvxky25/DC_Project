@@ -244,6 +244,8 @@ function setMode(mode) {
   passwordInput.autocomplete = signingUp ? 'new-password' : 'current-password';
   passwordInput.placeholder = signingUp ? 'At least 8 characters' : 'Your password';
   forgotPasswordLink.hidden = signingUp;
+  turnstilePanel.hidden = !signingUp;
+  if (signingUp) showTurnstile().catch(error => setMessage(error.message));
   document.getElementById('login-title').textContent = signingUp ? 'Create your account.' : 'Welcome back.';
   intro.textContent = signingUp
     ? 'Create your BitSecure account to get started with the networking lab.'
@@ -374,13 +376,12 @@ async function showTurnstile() {
       sitekey: TURNSTILE_SITE_KEY,
       theme: 'auto',
       size: 'flexible',
+      action: 'account_security',
       callback: token => { turnstileToken = token; },
       'expired-callback': () => { turnstileToken = ''; },
       'error-callback': () => { turnstileToken = ''; }
     });
   } else {
-    turnstile.reset(turnstileWidgetId);
-    turnstileToken = '';
   }
 }
 
@@ -544,8 +545,12 @@ forgotPasswordLink.addEventListener('click', async event => {
 
   forgotPasswordLink.setAttribute('aria-disabled', 'true');
   try {
-    await sendPasswordResetEmail(auth, email);
     await showTurnstile();
+    turnstilePanel.hidden = false;
+    if (!turnstileToken) {
+      setMessage('Complete the security check above, then select Forgot password again.');
+      return;
+    }
     await verifyTurnstile('password_reset');
     await sendPasswordResetEmail(auth, email);
     setMessage('If an account exists for this email, a password-reset message will be sent.', 'success');
