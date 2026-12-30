@@ -82,3 +82,18 @@ The Worker exposes `POST /api/account/delete`. The authenticated frontend must f
 Add the browser Firebase Web API key as the Worker secret `FIREBASE_WEB_API_KEY` (Firebase Console → Project settings → General → Your apps). This is the public web API key used by the Identity Toolkit REST API; storing it as a Worker secret keeps the deletion endpoint configuration centralized. Keep `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` as existing Worker secrets. Never send service-account credentials to the browser.
 
 If deletion reports an error, do not manually remove Firestore records: retry from the still-authenticated account after the underlying service/configuration issue is fixed.
+
+
+## Cloudflare Turnstile
+
+BitSecure uses Turnstile for account registration and password-reset requests. The browser widget is rendered from `js/auth/login.js`; its public site key is configured in `TURNSTILE_SITE_KEY` in that file. Replace the placeholder with the site key created in Cloudflare Turnstile for `bitsecure-ten.vercel.app` (also add any production custom hostname you use).
+
+Configure these Worker variables/secrets before enabling the flow:
+
+- Secret `TURNSTILE_SECRET_KEY`: the Turnstile secret key. Set it with `wrangler secret put TURNSTILE_SECRET_KEY`; never commit the real value.
+- Variable `TURNSTILE_ALLOWED_HOSTNAMES`: comma-separated exact hostnames, for example `bitsecure-ten.vercel.app`.
+- Ensure `ALLOWED_ORIGIN` or `ALLOWED_ORIGINS` includes the website origin.
+
+The browser posts the single-use token and expected action to `POST /api/verify-turnstile`. The Worker verifies it with Cloudflare Siteverify and checks the returned action and (when configured) hostname. Tokens expire after five minutes and cannot be reused. Do not bypass this check when the site key or Worker secret is missing; the registration/reset flow intentionally fails closed.
+
+Local development: add the same values to your untracked `.dev.vars` file (never commit it). A Turnstile test site key may be used locally; production must use the real site key/secret pair.
