@@ -209,6 +209,28 @@ async function findContribution(env,orderId) {
   const doc=await firestoreRequest(env,"contributions/"+encodeURIComponent(orderId));
   return doc?fromFirestore(doc):null;
 }
+async function verifyTurnstile(request,env,headers) {
+  if(!env.TURNSTILE_SECRET_KEY)return jsonResponse({success:false,error:"Security verification is not configured on the server."},503,headers);
+  let body;try{body=await request.json();}catch{return jsonResponse({success:false,error:"Request body must be valid JSON."},400,headers);}
+  const token=typeof body?.token==="string"?body.token.trim():"";
+  const action=body?.action;
+  if(!token||token.length>2048||!["signup","password_reset"].includes(action))return jsonResponse({success:false,error:"A valid security token and action are required."},400,headers);
+  try {
+    const form=new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token});
+    const ip=request.headers.get("CF-Connecting-IP");
+    if(ip)form.set("remoteip",ip);
+    const response=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:form});
+    const result=await response.json().catch(()=>({}));
+    const allowedHosts=(env.TURNSTILE_ALLOWED_HOSTNAMES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
+    const hostname=String(result.hostname||"").toLowerCase();
+    const valid=result.success===true&&result.action===action&&(!allowedHosts.length||allowedHosts.includes(hostname));
+    if(!valid)return jsonResponse({success:false,error:"Security verification failed or expired. Please complete the check again."},400,headers);
+    return jsonResponse({success:true},200,headers);
+  } catch {
+    return jsonResponse({success:false,error:"Security verification service is temporarily unavailable."},502,headers);
+  }
+}
+
 async function createRazorpayOrder(request,env,headers) {
   if(!env.RAZORPAY_KEY_ID||!env.RAZORPAY_KEY_SECRET)return jsonResponse({error:"Payment service is not configured."},503,headers);
   let body;try{body=await request.json();}catch{return jsonResponse({error:"Request body must be valid JSON."},400,headers);}
@@ -421,11 +443,12 @@ export default {
   async fetch(request,env) {
     const url=new URL(request.url),cors=corsHeaders(request,env||{});
     if(request.method==="OPTIONS")return new Response(null,{headers:cors});
+    if(url.pathname==="/api/verify-turnstile")return request.method==="POST"?verifyTurnstile(request,env||{},cors):jsonResponse({success:false,error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/account/delete")return request.method==="POST"?deleteAccount(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/create-order")return request.method==="POST"?createRazorpayOrder(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/verify-payment")return request.method==="POST"?verifyRazorpayPayment(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/razorpay-webhook")return request.method==="POST"?handleWebhook(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
-    if(url.pathname==="/health")return jsonResponse({ok:true,service:"DC_Project DNS and Razorpay API",checks:{accountDeletion:!!env.FIREBASE_WEB_API_KEY,razorpay:!!(env.RAZORPAY_KEY_ID&&env.RAZORPAY_KEY_SECRET),firebase:!!(env.FIREBASE_CLIENT_EMAIL&&env.FIREBASE_PRIVATE_KEY),webhook:!!env.RAZORPAY_WEBHOOK_SECRET}},200,cors);
+    if(url.pathname==="/health")return jsonResponse({ok:true,service:"DC_Project DNS, Razorpay and Turnstile API",checks:{turnstile:!!env.TURNSTILE_SECRET_KEY,accountDeletion:!!env.FIREBASE_WEB_API_KEY,razorpay:!!(env.RAZORPAY_KEY_ID&&env.RAZORPAY_KEY_SECRET),firebase:!!(env.FIREBASE_CLIENT_EMAIL&&env.FIREBASE_PRIVATE_KEY),webhook:!!env.RAZORPAY_WEBHOOK_SECRET}},200,cors);
     if(url.pathname!=="/trace")return jsonResponse({error:"Use /trace?name=example.com&type=A or the /api payment routes."},404,cors);
     const name=validName(url.searchParams.get("name")),type=(url.searchParams.get("type")||"A").toUpperCase();
     if(!name||!TYPES[type])return jsonResponse({error:"Enter a valid public domain and a supported record type."},400,cors);
