@@ -223,7 +223,7 @@ async function verifyTurnstile(request,env,headers) {
     const result=await response.json().catch(()=>({}));
     const allowedHosts=(env.TURNSTILE_ALLOWED_HOSTNAMES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
     const hostname=String(result.hostname||"").toLowerCase();
-    const valid=result.success===true&&result.action===action&&(!allowedHosts.length||allowedHosts.includes(hostname));
+    const valid=result.success===true&&result.action==="account_security"&&(!allowedHosts.length||allowedHosts.includes(hostname));
     if(!valid)return jsonResponse({success:false,error:"Security verification failed or expired. Please complete the check again."},400,headers);
     return jsonResponse({success:true},200,headers);
   } catch {
