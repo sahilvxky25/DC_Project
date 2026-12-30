@@ -209,25 +209,112 @@ async function findContribution(env,orderId) {
   const doc=await firestoreRequest(env,"contributions/"+encodeURIComponent(orderId));
   return doc?fromFirestore(doc):null;
 }
-async function verifyTurnstile(request,env,headers) {
-  if(!env.TURNSTILE_SECRET_KEY)return jsonResponse({success:false,error:"Security verification is not configured on the server."},503,headers);
-  let body;try{body=await request.json();}catch{return jsonResponse({success:false,error:"Request body must be valid JSON."},400,headers);}
-  const token=typeof body?.token==="string"?body.token.trim():"";
-  const action=body?.action;
-  if(!token||token.length>2048||!["signup","password_reset"].includes(action))return jsonResponse({success:false,error:"A valid security token and action are required."},400,headers);
+function firebaseAuthErrorDetails(message) {
+  const raw=String(message||"").split(/\\s*:\\s*/)[0].toUpperCase();
+  const known={
+    EMAIL_EXISTS:{code:"auth/email-already-in-use",message:"An account with this email already exists. Choose Sign In instead."},
+    INVALID_EMAIL:{code:"auth/invalid-email",message:"Enter a valid email address."},
+    WEAK_PASSWORD:{code:"auth/weak-password",message:"Choose a stronger password with at least 8 characters."},
+    OPERATION_NOT_ALLOWED:{code:"auth/operation-not-allowed",message:"Email/password registration is not enabled in Firebase Authentication."},
+    API_KEY_INVALID:{code:"auth/invalid-api-key",message:"Firebase Authentication is temporarily unavailable. Please contact the site administrator."},
+    TOO_MANY_ATTEMPTS_TRY_LATER:{code:"auth/too-many-requests",message:"Too many attempts. Please wait a while and try again."}
+  };
+  return known[raw]||{code:"auth/unknown",message:"Firebase could not complete the account request. Please try again."};
+}
+
+async function verifyTurnstileEvidence(token,request,env) {
+  const allowedHosts=(env.TURNSTILE_ALLOWED_HOSTNAMES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
+  if(!env.TURNSTILE_SECRET_KEY||!allowedHosts.length) {
+    return {ok:false,status:503,error:"Account security verification is not configured on the server."};
+  }
+  if(typeof token!=="string"||!token.trim()||token.length>2048) {
+    return {ok:false,status:400,error:"Complete the security check before continuing."};
+  }
   try {
-    const form=new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token});
+    const form=new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token.trim()});
     const ip=request.headers.get("CF-Connecting-IP");
     if(ip)form.set("remoteip",ip);
-    const response=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:form});
+    const response=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{
+      method:"POST",
+      headers:{"Content-Type":"application/x-www-form-urlencoded"},
+      body:form
+    });
+    if(!response.ok)return {ok:false,status:502,error:"Security verification is temporarily unavailable. Please try again."};
     const result=await response.json().catch(()=>({}));
-    const allowedHosts=(env.TURNSTILE_ALLOWED_HOSTNAMES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
     const hostname=String(result.hostname||"").toLowerCase();
-    const valid=result.success===true&&result.action==="account_security"&&(!allowedHosts.length||allowedHosts.includes(hostname));
-    if(!valid)return jsonResponse({success:false,error:"Security verification failed or expired. Please complete the check again."},400,headers);
-    return jsonResponse({success:true},200,headers);
+    const valid=result.success===true&&result.action==="account_security"&&allowedHosts.includes(hostname);
+    if(!valid)return {ok:false,status:400,error:"Security verification failed or expired. Please complete the check again."};
+    return {ok:true};
   } catch {
-    return jsonResponse({success:false,error:"Security verification service is temporarily unavailable."},502,headers);
+    return {ok:false,status:502,error:"Security verification is temporarily unavailable. Please try again."};
+  }
+}
+
+async function firebaseAuthRest(env,endpoint,payload) {
+  if(!env.FIREBASE_WEB_API_KEY)throw new Error("Firebase Authentication is not configured on the server.");
+  const response=await fetch("https://identitytoolkit.googleapis.com/v1/"+endpoint+"?key="+encodeURIComponent(env.FIREBASE_WEB_API_KEY),{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(payload)
+  });
+  const data=await response.json().catch(()=>({}));
+  return {response,data};
+}
+
+async function createAuthAccount(request,env,headers) {
+  let body;try{body=await request.json();}catch{return jsonResponse({created:false,error:"Request body must be valid JSON."},400,headers);}
+  const email=typeof body?.email==="string"?body.email.trim().toLowerCase():"";
+  const password=typeof body?.password==="string"?body.password:"";
+  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>254) {
+    return jsonResponse({created:false,error:"Enter a valid email address.",code:"auth/invalid-email"},400,headers);
+  }
+  if(password.length<8||password.length>4096) {
+    return jsonResponse({created:false,error:"Choose a password with at least 8 characters.",code:"auth/weak-password"},400,headers);
+  }
+  const verification=await verifyTurnstileEvidence(body?.token,request,env);
+  if(!verification.ok)return jsonResponse({created:false,error:verification.error},verification.status,headers);
+  if(!env.FIREBASE_WEB_API_KEY)return jsonResponse({created:false,error:"Account registration is not configured on the server."},503,headers);
+  try {
+    const {response,data}=await firebaseAuthRest(env,"accounts:signUp",{
+      email,password,returnSecureToken:true
+    });
+    if(!response.ok) {
+      const details=firebaseAuthErrorDetails(data.error?.message);
+      const status=details.code==="auth/email-already-in-use"?409:response.status===429?429:400;
+      return jsonResponse({created:false,error:details.message,code:details.code},status,headers);
+    }
+    if(!data.localId)return jsonResponse({created:false,error:"Firebase did not confirm account creation."},502,headers);
+    // The Worker, not the browser, has now created the Auth account after verifying Turnstile.
+    // Do not return Firebase ID/refresh tokens; the browser performs a normal sign-in next.
+    return jsonResponse({created:true},201,headers);
+  } catch {
+    return jsonResponse({created:false,error:"Unable to create the account right now. Please try again."},502,headers);
+  }
+}
+
+async function requestPasswordReset(request,env,headers) {
+  let body;try{body=await request.json();}catch{return jsonResponse({sent:false,error:"Request body must be valid JSON."},400,headers);}
+  const email=typeof body?.email==="string"?body.email.trim().toLowerCase():"";
+  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>254) {
+    return jsonResponse({sent:false,error:"Enter a valid email address."},400,headers);
+  }
+  const verification=await verifyTurnstileEvidence(body?.token,request,env);
+  if(!verification.ok)return jsonResponse({sent:false,error:verification.error},verification.status,headers);
+  if(!env.FIREBASE_WEB_API_KEY)return jsonResponse({sent:false,error:"Password reset is not configured on the server."},503,headers);
+  try {
+    const {response,data}=await firebaseAuthRest(env,"accounts:sendOobCode",{
+      requestType:"PASSWORD_RESET",email
+    });
+    if(!response.ok) {
+      const firebaseCode=String(data.error?.message||"").split(/\\s*:\\s*/)[0].toUpperCase();
+      // Do not disclose whether an address has a BitSecure account.
+      if(firebaseCode==="EMAIL_NOT_FOUND")return jsonResponse({sent:true},200,headers);
+      const status=firebaseCode==="TOO_MANY_ATTEMPTS_TRY_LATER"?429:502;
+      return jsonResponse({sent:false,error:"Unable to process the password-reset request right now. Please try again."},status,headers);
+    }
+    return jsonResponse({sent:true},200,headers);
+  } catch {
+    return jsonResponse({sent:false,error:"Unable to process the password-reset request right now. Please try again."},502,headers);
   }
 }
 
@@ -443,12 +530,13 @@ export default {
   async fetch(request,env) {
     const url=new URL(request.url),cors=corsHeaders(request,env||{});
     if(request.method==="OPTIONS")return new Response(null,{headers:cors});
-    if(url.pathname==="/api/verify-turnstile")return request.method==="POST"?verifyTurnstile(request,env||{},cors):jsonResponse({success:false,error:"Method not allowed."},405,cors);
+    if(url.pathname==="/api/auth/signup")return request.method==="POST"?createAuthAccount(request,env||{},cors):jsonResponse({created:false,error:"Method not allowed."},405,cors);
+    if(url.pathname==="/api/auth/password-reset")return request.method==="POST"?requestPasswordReset(request,env||{},cors):jsonResponse({sent:false,error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/account/delete")return request.method==="POST"?deleteAccount(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/create-order")return request.method==="POST"?createRazorpayOrder(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/verify-payment")return request.method==="POST"?verifyRazorpayPayment(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/razorpay-webhook")return request.method==="POST"?handleWebhook(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
-    if(url.pathname==="/health")return jsonResponse({ok:true,service:"DC_Project DNS, Razorpay and Turnstile API",checks:{turnstile:!!env.TURNSTILE_SECRET_KEY,accountDeletion:!!env.FIREBASE_WEB_API_KEY,razorpay:!!(env.RAZORPAY_KEY_ID&&env.RAZORPAY_KEY_SECRET),firebase:!!(env.FIREBASE_CLIENT_EMAIL&&env.FIREBASE_PRIVATE_KEY),webhook:!!env.RAZORPAY_WEBHOOK_SECRET}},200,cors);
+    if(url.pathname==="/health")return jsonResponse({ok:true,service:"DC_Project DNS, Razorpay and Turnstile API",checks:{turnstile:!!(env.TURNSTILE_SECRET_KEY&&env.TURNSTILE_ALLOWED_HOSTNAMES),authEnforcement:!!(env.FIREBASE_WEB_API_KEY&&env.TURNSTILE_SECRET_KEY&&env.TURNSTILE_ALLOWED_HOSTNAMES),accountDeletion:!!env.FIREBASE_WEB_API_KEY,razorpay:!!(env.RAZORPAY_KEY_ID&&env.RAZORPAY_KEY_SECRET),firebase:!!(env.FIREBASE_CLIENT_EMAIL&&env.FIREBASE_PRIVATE_KEY),webhook:!!env.RAZORPAY_WEBHOOK_SECRET}},200,cors);
     if(url.pathname!=="/trace")return jsonResponse({error:"Use /trace?name=example.com&type=A or the /api payment routes."},404,cors);
     const name=validName(url.searchParams.get("name")),type=(url.searchParams.get("type")||"A").toUpperCase();
     if(!name||!TYPES[type])return jsonResponse({error:"Enter a valid public domain and a supported record type."},400,cors);
