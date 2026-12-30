@@ -8,12 +8,10 @@ import {
   browserSessionPersistence,
   GoogleAuthProvider,
   getRedirectResult,
-  createUserWithEmailAndPassword,
   deleteUser,
   EmailAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
-  sendPasswordResetEmail,
   reauthenticateWithCredential,
   setPersistence,
   signInWithEmailAndPassword,
@@ -342,7 +340,7 @@ getRedirectResult(auth).catch(error => {
 // Cloudflare Turnstile protects account creation and password-reset requests.
 // Replace the public site key with the key for bitsecure-ten.vercel.app.
 const TURNSTILE_SITE_KEY = '0x4AAAAAAHJMoXnZaL7BgACE';
-const TURNSTILE_VERIFY_URL = RAZORPAY_API_BASE_URL + '/api/verify-turnstile';
+const TURNSTILE_AUTH_BASE_URL = RAZORPAY_API_BASE_URL + '/api/auth';
 const turnstileContainer = document.getElementById('turnstile-widget');
 const turnstilePanel = document.getElementById('turnstile-panel');
 let turnstileWidgetId = null;
@@ -385,25 +383,30 @@ async function showTurnstile() {
   }
 }
 
-async function verifyTurnstile(action) {
+async function callTurnstileProtectedAuth(endpoint, payload) {
   if (!turnstileToken) throw new Error('Complete the security check before continuing.');
   const token = turnstileToken;
   turnstileToken = '';
   if (window.turnstile && turnstileWidgetId !== null) window.turnstile.reset(turnstileWidgetId);
+
   let response;
   try {
-    response = await fetch(TURNSTILE_VERIFY_URL, {
+    response = await fetch(`${TURNSTILE_AUTH_BASE_URL}/${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, action })
+      body: JSON.stringify({ ...payload, token })
     });
   } catch {
-    throw new Error('Could not verify the security check. Check your connection and try again.');
+    throw new Error('Could not securely process your request. Check your connection and try again.');
   }
+
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.success !== true) {
-    throw new Error(result.error || 'Security verification failed. Please complete the check again.');
+  if (!response.ok) {
+    const error = new Error(result.error || 'The secure authentication request failed. Please try again.');
+    if (result.code) error.code = result.code;
+    throw error;
   }
+  return result;
 }
 
 function validEmail(email) {
@@ -482,8 +485,11 @@ loginForm.addEventListener('submit', async event => {
   showAuthLoading(authMode === 'signup' ? 'Creating your account...' : 'Signing in...');
   try {
     if (authMode === 'signup') {
-      await verifyTurnstile('signup');
-      const credential = await createUserWithEmailAndPassword(auth, email, password);
+      const created = await callTurnstileProtectedAuth('signup', { email, password });
+      if (created.created !== true) throw new Error('The server did not confirm account creation.');
+      // The Worker creates the Firebase Auth account only after Siteverify accepts this token.
+      // Sign in afterward so the Firebase SDK can establish the browser session normally.
+      const credential = await signInWithEmailAndPassword(auth, email, password);
       try {
         await updateProfile(credential.user, { displayName: name });
         currentUserProfile = await claimUsername(credential.user, username, name);
@@ -551,8 +557,8 @@ forgotPasswordLink.addEventListener('click', async event => {
       setMessage('Complete the security check above, then select Forgot password again.');
       return;
     }
-    await verifyTurnstile('password_reset');
-    await sendPasswordResetEmail(auth, email);
+    const resetResult = await callTurnstileProtectedAuth('password-reset', { email });
+    if (resetResult.sent !== true) throw new Error('The server did not confirm the password-reset request.');
     setMessage('If an account exists for this email, a password-reset message will be sent.', 'success');
   } catch (error) {
     if (error?.code === 'auth/unauthorized-domain' ||
