@@ -7,3 +7,8 @@ FIREBASE_PROJECT_ID=bit-7ce8a
 FIREBASE_WEB_API_KEY=replace_with_your_firebase_web_api_key
 FIREBASE_CLIENT_EMAIL=replace_with_service_account_email
 FIREBASE_PRIVATE_KEY=replace_with_service_account_private_key
+
+# Cloudflare Turnstile secret key (never expose this in browser code).
+TURNSTILE_SECRET_KEY=replace_with_turnstile_secret_key
+# Comma-separated exact hostnames accepted from successful Turnstile responses.
+TURNSTILE_ALLOWED_HOSTNAMES=bitsecure-ten.vercel.app
