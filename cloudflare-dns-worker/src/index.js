@@ -210,7 +210,7 @@ async function findContribution(env,orderId) {
   return doc?fromFirestore(doc):null;
 }
 function firebaseAuthErrorDetails(message) {
-  const raw=String(message||"").split(/\\s*:\\s*/)[0].toUpperCase();
+  const raw=String(message||"").split(/\s*:\s*/)[0].toUpperCase();
   const known={
     EMAIL_EXISTS:{code:"auth/email-already-in-use",message:"An account with this email already exists. Choose Sign In instead."},
     INVALID_EMAIL:{code:"auth/invalid-email",message:"Enter a valid email address."},
@@ -265,7 +265,7 @@ async function createAuthAccount(request,env,headers) {
   let body;try{body=await request.json();}catch{return jsonResponse({created:false,error:"Request body must be valid JSON."},400,headers);}
   const email=typeof body?.email==="string"?body.email.trim().toLowerCase():"";
   const password=typeof body?.password==="string"?body.password:"";
-  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>254) {
+  if(!/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email)||email.length>254) {
     return jsonResponse({created:false,error:"Enter a valid email address.",code:"auth/invalid-email"},400,headers);
   }
   if(password.length<8||password.length>4096) {
@@ -295,7 +295,7 @@ async function createAuthAccount(request,env,headers) {
 async function requestPasswordReset(request,env,headers) {
   let body;try{body=await request.json();}catch{return jsonResponse({sent:false,error:"Request body must be valid JSON."},400,headers);}
   const email=typeof body?.email==="string"?body.email.trim().toLowerCase():"";
-  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>254) {
+  if(!/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email)||email.length>254) {
     return jsonResponse({sent:false,error:"Enter a valid email address."},400,headers);
   }
   const verification=await verifyTurnstileEvidence(body?.token,request,env);
@@ -306,7 +306,7 @@ async function requestPasswordReset(request,env,headers) {
       requestType:"PASSWORD_RESET",email
     });
     if(!response.ok) {
-      const firebaseCode=String(data.error?.message||"").split(/\\s*:\\s*/)[0].toUpperCase();
+      const firebaseCode=String(data.error?.message||"").split(/\s*:\s*/)[0].toUpperCase();
       // Do not disclose whether an address has a BitSecure account.
       if(firebaseCode==="EMAIL_NOT_FOUND")return jsonResponse({sent:true},200,headers);
       const status=firebaseCode==="TOO_MANY_ATTEMPTS_TRY_LATER"?429:502;
