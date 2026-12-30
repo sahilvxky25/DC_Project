@@ -94,6 +94,8 @@ BitSecure protects email/password registration and password-reset requests with 
 - `POST /api/auth/password-reset`: accepts `email` and the Turnstile `token`. After the same server-side verification, the Worker calls Firebase Identity Toolkit `accounts:sendOobCode` with `PASSWORD_RESET`. The browser no longer calls `sendPasswordResetEmail`.
 - There is no standalone `/api/verify-turnstile` success endpoint. A browser-side verification response is not used as authorization for either operation.
 
+**Enforcement boundary:** this guarantees that BitSecure's registration and password-reset flows cannot carry out those operations through the site without a valid token accepted by the Worker. Firebase's Web API key is necessarily public to browser clients, so an independent caller could still attempt to call Firebase's public Identity Toolkit endpoints directly. For project-wide protection against those independent callers, configure Firebase App Check for Authentication as an additional control. Firebase's Auth App Check enforcement covers operations including `SignUp` and `GetOobCode`, but it also affects other Authentication operations (including sign-in); pilot it before enforcing. App Check is separate from Turnstile and does not replace the Worker checks.
+
 Both routes fail closed if the Turnstile secret, hostname allowlist, or Firebase Web API key is missing, or if Cloudflare does not confirm the submitted token. Password-reset responses do not reveal whether an email address has an account.
 
 ### Required Cloudflare Worker secrets and variables
