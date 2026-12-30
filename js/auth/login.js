@@ -341,7 +341,7 @@ getRedirectResult(auth).catch(error => {
 
 // Cloudflare Turnstile protects account creation and password-reset requests.
 // Replace the public site key with the key for bitsecure-ten.vercel.app.
-const TURNSTILE_SITE_KEY = 'REPLACE_WITH_CLOUDFLARE_TURNSTILE_SITE_KEY';
+const TURNSTILE_SITE_KEY = '0x4AAAAAAHJMoXnZaL7BgACE';
 const TURNSTILE_VERIFY_URL = RAZORPAY_API_BASE_URL + '/api/verify-turnstile';
 const turnstileContainer = document.getElementById('turnstile-widget');
 const turnstilePanel = document.getElementById('turnstile-panel');
