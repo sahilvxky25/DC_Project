@@ -84,16 +84,39 @@ Add the browser Firebase Web API key as the Worker secret `FIREBASE_WEB_API_KEY`
 If deletion reports an error, do not manually remove Firestore records: retry from the still-authenticated account after the underlying service/configuration issue is fixed.
 
 
-## Cloudflare Turnstile
+## Cloudflare Turnstile — server-enforced Firebase authentication
 
-BitSecure uses Turnstile for account registration and password-reset requests. The browser widget is rendered from `js/auth/login.js`; its public site key is configured in `TURNSTILE_SITE_KEY` in that file. Replace the placeholder with the site key created in Cloudflare Turnstile for `bitsecure-ten.vercel.app` (also add any production custom hostname you use).
+BitSecure protects email/password registration and password-reset requests with Cloudflare Turnstile. The important enforcement point is the Worker: it verifies the single-use Turnstile token with Cloudflare Siteverify and then performs the protected Firebase Authentication operation itself. The browser does not create accounts or send reset emails directly.
 
-Configure these Worker variables/secrets before enabling the flow:
+### Protected Worker routes
+
+- `POST /api/auth/signup`: accepts `email`, `password`, and the Turnstile `token`. The Worker verifies the token's success, the expected widget action (`account_security`), and the hostname allowlist. Only after all checks pass does it call Firebase Identity Toolkit `accounts:signUp`. The browser then signs in to the newly created account with the Firebase SDK so the app can establish its normal client session. That browser sign-in cannot create the account.
+- `POST /api/auth/password-reset`: accepts `email` and the Turnstile `token`. After the same server-side verification, the Worker calls Firebase Identity Toolkit `accounts:sendOobCode` with `PASSWORD_RESET`. The browser no longer calls `sendPasswordResetEmail`.
+- There is no standalone `/api/verify-turnstile` success endpoint. A browser-side verification response is not used as authorization for either operation.
+
+Both routes fail closed if the Turnstile secret, hostname allowlist, or Firebase Web API key is missing, or if Cloudflare does not confirm the submitted token. Password-reset responses do not reveal whether an email address has an account.
+
+### Required Cloudflare Worker secrets and variables
+
+Configure these in Cloudflare Workers & Pages → `dc-project-live-dns` → Settings → Variables and Secrets:
 
 - Secret `TURNSTILE_SECRET_KEY`: the Turnstile secret key. Set it with `wrangler secret put TURNSTILE_SECRET_KEY`; never commit the real value.
-- Variable `TURNSTILE_ALLOWED_HOSTNAMES`: comma-separated exact hostnames, for example `bitsecure-ten.vercel.app`.
-- Ensure `ALLOWED_ORIGIN` or `ALLOWED_ORIGINS` includes the website origin.
+- Secret `FIREBASE_WEB_API_KEY`: the Firebase Web API key from Firebase Console → Project settings → General → Your apps. This is already used by the account-deletion endpoint and is also required by the Worker-side signup and password-reset routes. Keep it configured as a Worker secret; do not place it in a request body.
+- Variable `TURNSTILE_ALLOWED_HOSTNAMES`: comma-separated exact hostnames accepted from Siteverify, for example `bitsecure-ten.vercel.app`. At least one hostname is required; an empty allowlist fails closed.
+- Variable `ALLOWED_ORIGINS` (or the existing `ALLOWED_ORIGIN`): include the exact website origin, for example `https://bitsecure-ten.vercel.app`. CORS is not an authorization boundary.
 
-The browser posts the single-use token and expected action to `POST /api/verify-turnstile`. The Worker verifies it with Cloudflare Siteverify and checks the returned action and (when configured) hostname. Tokens expire after five minutes and cannot be reused. Do not bypass this check when the site key or Worker secret is missing; the registration/reset flow intentionally fails closed.
+The existing `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` settings remain in use for the Firestore/account-deletion operations. Never expose service-account credentials in the browser or commit them to GitHub.
 
-Local development: add the same values to your untracked `.dev.vars` file (never commit it). A Turnstile test site key may be used locally; production must use the real site key/secret pair.
+### Frontend setup
+
+The public Turnstile site key is configured as `TURNSTILE_SITE_KEY` in `js/auth/login.js`. It must belong to the same Turnstile widget as the Worker secret and include each production hostname. The frontend sends the token together with the signup/reset request to the Worker; it does not treat a browser verification response as proof.
+
+For local Wrangler development, copy `.dev.vars.example` to an untracked `.dev.vars` file and set a matching Turnstile test site key/secret pair and hostname allowlist. Do not commit `.dev.vars`.
+
+### Verification checklist
+
+1. With no Turnstile token, direct calls to either protected Worker route must fail and must not create an Auth account or send a reset email.
+2. With an invalid, expired, reused, or wrong-host token, both routes must fail before calling Firebase.
+3. With a valid token, signup must create the Firebase account on the Worker; the frontend then signs in and continues the existing profile/verification flow.
+4. With a valid token, password reset must be sent by the Worker. A non-existent email should receive the same generic browser message as an existing email.
+5. Remove/disable the Worker Turnstile secret or Firebase Web API key in a test environment and confirm both protected operations fail closed.
