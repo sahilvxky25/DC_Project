@@ -20,8 +20,27 @@ function json(status, body, extraHeaders = {}) {
   });
 }
 
-function allowRequest(uid) {
+const MAX_TRACKED_USERS = 5000;
+let lastPrune = 0;
+let warnedNoSharedStore = false;
+
+function pruneLocalCounts(now) {
+  // Drop expired windows so the map cannot grow without bound, and cap its size as a last resort.
+  if (now - lastPrune < WINDOW_MS && requestCounts.size < MAX_TRACKED_USERS) return;
+  lastPrune = now;
+  for (const [key, entry] of requestCounts) {
+    if (now - entry.start >= WINDOW_MS) requestCounts.delete(key);
+  }
+  for (const key of requestCounts.keys()) {
+    if (requestCounts.size < MAX_TRACKED_USERS) break;
+    requestCounts.delete(key); // Map iterates oldest-first.
+  }
+}
+
+// Best-effort, per-instance limiter. Used when no shared store is configured or it is unreachable.
+function allowRequestLocal(uid) {
   const now = Date.now();
+  pruneLocalCounts(now);
   const entry = requestCounts.get(uid);
 
   if (!entry || now - entry.start >= WINDOW_MS) {
@@ -32,6 +51,56 @@ function allowRequest(uid) {
   if (entry.count >= MAX_REQUESTS_PER_WINDOW) return false;
   entry.count += 1;
   return true;
+}
+
+function sharedStore() {
+  // Vercel KV / Upstash Redis REST credentials (both naming schemes are supported).
+  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+  return url && token ? { url: url.replace(/\/+$/, ""), token } : null;
+}
+
+// Fixed-window counter shared by every edge instance: one INCR per request, key expires on its own.
+async function allowRequestShared(store, uid) {
+  const windowId = Math.floor(Date.now() / WINDOW_MS);
+  const key = `bitsecure:chat:${uid}:${windowId}`;
+  const response = await fetch(`${store.url}/pipeline`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${store.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify([["INCR", key], ["EXPIRE", key, (WINDOW_MS / 1000) * 2]]),
+    signal: AbortSignal.timeout(2_000),
+  });
+  if (!response.ok) throw new Error(`Rate-limit store returned ${response.status}`);
+  const count = Number((await response.json())?.[0]?.result);
+  if (!Number.isFinite(count)) throw new Error("Rate-limit store returned an unexpected reply");
+  return count <= MAX_REQUESTS_PER_WINDOW;
+}
+
+async function allowRequest(uid) {
+  const store = sharedStore();
+  if (store) {
+    try {
+      return await allowRequestShared(store, uid);
+    } catch (error) {
+      // Keep the assistant available, but still enforce the per-instance limit.
+      console.error("Assistant rate-limit store unavailable:", error?.message || error);
+      return allowRequestLocal(uid);
+    }
+  }
+  if (!warnedNoSharedStore) {
+    warnedNoSharedStore = true;
+    console.warn("Assistant rate limiting is per-instance only. Set KV_REST_API_URL and KV_REST_API_TOKEN (or the UPSTASH_REDIS_REST_* pair) for a shared limit.");
+  }
+  return allowRequestLocal(uid);
+}
+
+function tokenIssuedAt(token) {
+  try {
+    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return Number(JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "="))).iat) || 0;
+  } catch {
+    return 0;
+  }
 }
 
 async function verifyFirebaseToken(token, firebaseApiKey) {
@@ -52,6 +121,10 @@ async function verifyFirebaseToken(token, firebaseApiKey) {
   const user = result.users?.[0];
 
   if (!user?.localId || user.emailVerified !== true) return null;
+  // Disabled accounts must not use the assistant, and neither may tokens issued before the
+  // account's refresh tokens were revoked (validSince is in seconds, like the token's iat).
+  if (user.disabled === true) return null;
+  if (user.validSince && tokenIssuedAt(token) < Number(user.validSince)) return null;
   return user.localId;
 }
 
@@ -104,7 +177,7 @@ export default async function handler(request) {
     });
   }
 
-  if (!allowRequest(uid)) {
+  if (!(await allowRequest(uid))) {
     return json(429, {
       error: "You are sending messages too quickly. Please wait a minute and try again.",
     });
@@ -167,13 +240,14 @@ export default async function handler(request) {
       signal: AbortSignal.timeout(30_000),
     });
 
-    const result = await response.json();
+    // An error page or proxy response may not be JSON; do not report that as a network failure.
+    const result = await response.json().catch(() => ({}));
 
     if (!response.ok) {
       console.error(
         "Grok request failed:",
         response.status,
-        result.error?.code || result.error?.type || "unknown",
+        result?.error?.code || result?.error?.type || "unknown",
       );
       return json(response.status === 429 ? 429 : 502, {
         error:

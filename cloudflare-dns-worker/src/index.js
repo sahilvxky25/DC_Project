@@ -89,34 +89,72 @@ async function tcpDns(ip,query) {
     throw new Error("DNS server closed the connection before replying");
   } finally { try{await socket.close();}catch{} }
 }
-function pickNsIp(message) {
-  const ns=message.authority.find(r=>r.type==="NS");
-  if(!ns)return null;
-  const glue=message.additional.find(r=>r.type==="A"&&r.name.toLowerCase()===String(ns.data).toLowerCase()&&publicIPv4(r.data));
-  return glue?{host:ns.data,ip:glue.data}:null;
-}
-async function traceLookup(name,type) {
-  const steps=[];let current=name,answers=[],allAnswers=[],server=ROOTS[0],rcode=0;
-  for(let alias=0;alias<6;alias++) {
-    let stage="root";
-    for(let depth=0;depth<3;depth++) {
-      const started=Date.now(),packet=makeQuery(current,type,Math.floor(Math.random()*65536));
-      const msg=parseMessage(await tcpDns(server,packet));
-      const elapsed=Date.now()-started;
-      steps.push({stage,server,query:current+" "+type,elapsedMs:elapsed,rcode:msg.rcode,authoritative:msg.aa,answers:msg.answers,referrals:msg.authority.filter(x=>x.type==="NS"),glue:msg.additional.filter(x=>x.type==="A"||x.type==="AAAA")});
-      rcode=msg.rcode;
-      if(msg.rcode!==0){answers=msg.answers;break;}
-      if(msg.answers.length){answers=msg.answers;break;}
-      const referral=pickNsIp(msg);
-      if(!referral) {
-        if(stage==="authoritative"){answers=msg.answers;break;}
-        throw new Error("The DNS server did not return an IPv4 glue address for its referral. Try another domain or query type.");
+const MAX_REFERRALS=10, MAX_SERVER_TRIES=3;
+function nsCandidates(message) {
+  // Consider EVERY NS record in the referral, not just the first, and collect all usable glue.
+  const nsRecords=message.authority.filter(r=>r.type==="NS");
+  const candidates=[], seen=new Set();
+  for(const ns of nsRecords) {
+    const host=String(ns.data).toLowerCase();
+    for(const glue of message.additional) {
+      if(glue.type==="A"&&glue.name.toLowerCase()===host&&publicIPv4(glue.data)&&!seen.has(glue.data)) {
+        seen.add(glue.data);candidates.push({host:ns.data,ip:glue.data});
       }
-      server=referral.ip;stage=depth===0?"tld":"authoritative";
     }
+  }
+  return {nsRecords,candidates};
+}
+async function queryWithFailover(servers,packet) {
+  let lastError=new Error("No DNS server available");
+  for(const server of servers.slice(0,MAX_SERVER_TRIES)) {
+    try{return {msg:parseMessage(await tcpDns(server.ip,packet)),server:server.ip};}
+    catch(error){lastError=error;}
+  }
+  throw lastError;
+}
+async function resolveGluelessNs(nsRecords,steps) {
+  // The referral named name servers but supplied no usable glue (common when they live in another
+  // zone). Resolve a couple of those names ourselves; nested=true prevents unbounded recursion.
+  const hosts=[...new Set(nsRecords.map(r=>String(r.data).toLowerCase()))].slice(0,2);
+  for(const host of hosts) {
+    try {
+      const result=await traceLookup(host,"A",true);
+      steps.push(...result.steps.map(step=>({...step,stage:"ns-lookup"})));
+      const servers=result.answers.filter(r=>r.type==="A"&&publicIPv4(r.data)).map(r=>({host,ip:r.data}));
+      if(servers.length)return servers;
+    } catch{}
+  }
+  return [];
+}
+async function traceLookup(name,type,nested=false) {
+  const steps=[];let current=name,answers=[],allAnswers=[],rcode=0;
+  for(let alias=0;alias<6;alias++) {
+    let servers=ROOTS.slice(0,MAX_SERVER_TRIES).map(ip=>({host:"root",ip}));
+    let stage="root",resolved=false,lastStep=null;
+    for(let depth=0;depth<MAX_REFERRALS;depth++) {
+      const started=Date.now(),packet=makeQuery(current,type,Math.floor(Math.random()*65536));
+      const {msg,server}=await queryWithFailover(servers,packet);
+      const elapsed=Date.now()-started;
+      lastStep={stage,server,query:current+" "+type,elapsedMs:elapsed,rcode:msg.rcode,authoritative:msg.aa,answers:msg.answers,referrals:msg.authority.filter(x=>x.type==="NS"),glue:msg.additional.filter(x=>x.type==="A"||x.type==="AAAA")};
+      steps.push(lastStep);
+      rcode=msg.rcode;
+      if(msg.rcode!==0||msg.answers.length){answers=msg.answers;resolved=true;break;}
+      const {nsRecords,candidates}=nsCandidates(msg);
+      // No NS records at all: a NODATA answer (only an SOA), so this is the end of the lookup.
+      if(!nsRecords.length){answers=msg.answers;resolved=true;break;}
+      let next=candidates;
+      if(!next.length&&!nested)next=await resolveGluelessNs(nsRecords,steps);
+      if(!next.length)throw new Error("The DNS server referred the query to name servers whose IPv4 addresses could not be determined. Try another domain or query type.");
+      servers=next;
+      // Root -> TLD -> any number of delegated zones (e.g. co.uk) -> the final zone.
+      stage=depth===0?"tld":"delegation";
+    }
+    if(!resolved)throw new Error("Too many DNS referrals ("+MAX_REFERRALS+") while resolving "+current+". The delegation chain may be broken or looping.");
+    // The server that finally answered is the authoritative one; earlier deep hops were delegations.
+    if(lastStep&&lastStep.stage==="delegation")lastStep.stage="authoritative";
     const cname=answers.find(x=>x.type==="CNAME");
     if(!cname||type==="CNAME"||rcode!==0){allAnswers.push(...answers);break;}
-    allAnswers.push(cname);current=String(cname.data);answers=[];server=ROOTS[0];
+    allAnswers.push(cname);current=String(cname.data);answers=[];
   }
   return {name,type,rcode,steps,answers:allAnswers.length?allAnswers:answers,queriedAt:new Date().toISOString(),method:"Direct iterative DNS over TCP/53"};
 }
@@ -159,7 +197,19 @@ function b64url(input) {
   let binary="";for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
   return btoa(binary).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
 }
-async function firestoreAccessToken(env) {
+let cachedFirestoreToken=null;
+function firestoreAccessToken(env) {
+  // Reuse the service-account token (valid for 1 hour) instead of minting one per Firestore call;
+  // bulk cleanups would otherwise burn through the Worker's subrequest limit. The in-flight promise
+  // is cached too, so concurrent callers share a single token request.
+  const cached=cachedFirestoreToken;
+  if(cached&&cached.expires>Date.now()&&cached.key===env.FIREBASE_CLIENT_EMAIL)return cached.promise;
+  const entry={key:env.FIREBASE_CLIENT_EMAIL,expires:Date.now()+50*60*1000,promise:null};
+  entry.promise=mintFirestoreAccessToken(env).catch(error=>{if(cachedFirestoreToken===entry)cachedFirestoreToken=null;throw error;});
+  cachedFirestoreToken=entry;
+  return entry.promise;
+}
+async function mintFirestoreAccessToken(env) {
   if(!env.FIREBASE_CLIENT_EMAIL||!env.FIREBASE_PRIVATE_KEY)throw new Error("Firebase service account secrets are not configured.");
   const now=Math.floor(Date.now()/1000);
   const header=b64url(JSON.stringify({alg:"RS256",typ:"JWT"}));
@@ -209,115 +259,6 @@ async function findContribution(env,orderId) {
   const doc=await firestoreRequest(env,"contributions/"+encodeURIComponent(orderId));
   return doc?fromFirestore(doc):null;
 }
-function firebaseAuthErrorDetails(message) {
-  const raw=String(message||"").split(/\s*:\s*/)[0].toUpperCase();
-  const known={
-    EMAIL_EXISTS:{code:"auth/email-already-in-use",message:"An account with this email already exists. Choose Sign In instead."},
-    INVALID_EMAIL:{code:"auth/invalid-email",message:"Enter a valid email address."},
-    WEAK_PASSWORD:{code:"auth/weak-password",message:"Choose a stronger password with at least 8 characters."},
-    OPERATION_NOT_ALLOWED:{code:"auth/operation-not-allowed",message:"Email/password registration is not enabled in Firebase Authentication."},
-    API_KEY_INVALID:{code:"auth/invalid-api-key",message:"Firebase Authentication is temporarily unavailable. Please contact the site administrator."},
-    TOO_MANY_ATTEMPTS_TRY_LATER:{code:"auth/too-many-requests",message:"Too many attempts. Please wait a while and try again."}
-  };
-  return known[raw]||{code:"auth/unknown",message:"Firebase could not complete the account request. Please try again."};
-}
-
-async function verifyTurnstileEvidence(token,request,env) {
-  const allowedHosts=(env.TURNSTILE_ALLOWED_HOSTNAMES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
-  if(!env.TURNSTILE_SECRET_KEY||!allowedHosts.length) {
-    return {ok:false,status:503,error:"Account security verification is not configured on the server."};
-  }
-  if(typeof token!=="string"||!token.trim()||token.length>2048) {
-    return {ok:false,status:400,error:"Complete the security check before continuing."};
-  }
-  try {
-    const form=new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token.trim()});
-    const ip=request.headers.get("CF-Connecting-IP");
-    if(ip)form.set("remoteip",ip);
-    const response=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{
-      method:"POST",
-      headers:{"Content-Type":"application/x-www-form-urlencoded"},
-      body:form
-    });
-    if(!response.ok)return {ok:false,status:502,error:"Security verification is temporarily unavailable. Please try again."};
-    const result=await response.json().catch(()=>({}));
-    const hostname=String(result.hostname||"").toLowerCase();
-    const valid=result.success===true&&result.action==="account_security"&&allowedHosts.includes(hostname);
-    if(!valid)return {ok:false,status:400,error:"Security verification failed or expired. Please complete the check again."};
-    return {ok:true};
-  } catch {
-    return {ok:false,status:502,error:"Security verification is temporarily unavailable. Please try again."};
-  }
-}
-
-async function firebaseAuthRest(env,endpoint,payload) {
-  if(!env.FIREBASE_WEB_API_KEY)throw new Error("Firebase Authentication is not configured on the server.");
-  const response=await fetch("https://identitytoolkit.googleapis.com/v1/"+endpoint+"?key="+encodeURIComponent(env.FIREBASE_WEB_API_KEY),{
-    method:"POST",
-    headers:{"Content-Type":"application/json"},
-    body:JSON.stringify(payload)
-  });
-  const data=await response.json().catch(()=>({}));
-  return {response,data};
-}
-
-async function createAuthAccount(request,env,headers) {
-  let body;try{body=await request.json();}catch{return jsonResponse({created:false,error:"Request body must be valid JSON."},400,headers);}
-  const email=typeof body?.email==="string"?body.email.trim().toLowerCase():"";
-  const password=typeof body?.password==="string"?body.password:"";
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254) {
-    return jsonResponse({created:false,error:"Enter a valid email address.",code:"auth/invalid-email"},400,headers);
-  }
-  if(password.length<8||password.length>4096) {
-    return jsonResponse({created:false,error:"Choose a password with at least 8 characters.",code:"auth/weak-password"},400,headers);
-  }
-  const verification=await verifyTurnstileEvidence(body?.token,request,env);
-  if(!verification.ok)return jsonResponse({created:false,error:verification.error},verification.status,headers);
-  if(!env.FIREBASE_WEB_API_KEY)return jsonResponse({created:false,error:"Account registration is not configured on the server."},503,headers);
-  try {
-    const {response,data}=await firebaseAuthRest(env,"accounts:signUp",{
-      email,password,returnSecureToken:true
-    });
-    if(!response.ok) {
-      const details=firebaseAuthErrorDetails(data.error?.message);
-      const status=details.code==="auth/email-already-in-use"?409:response.status===429?429:400;
-      return jsonResponse({created:false,error:details.message,code:details.code},status,headers);
-    }
-    if(!data.localId)return jsonResponse({created:false,error:"Firebase did not confirm account creation."},502,headers);
-    // The Worker, not the browser, has now created the Auth account after verifying Turnstile.
-    // Do not return Firebase ID/refresh tokens; the browser performs a normal sign-in next.
-    return jsonResponse({created:true},201,headers);
-  } catch {
-    return jsonResponse({created:false,error:"Unable to create the account right now. Please try again."},502,headers);
-  }
-}
-
-async function requestPasswordReset(request,env,headers) {
-  let body;try{body=await request.json();}catch{return jsonResponse({sent:false,error:"Request body must be valid JSON."},400,headers);}
-  const email=typeof body?.email==="string"?body.email.trim().toLowerCase():"";
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254) {
-    return jsonResponse({sent:false,error:"Enter a valid email address."},400,headers);
-  }
-  const verification=await verifyTurnstileEvidence(body?.token,request,env);
-  if(!verification.ok)return jsonResponse({sent:false,error:verification.error},verification.status,headers);
-  if(!env.FIREBASE_WEB_API_KEY)return jsonResponse({sent:false,error:"Password reset is not configured on the server."},503,headers);
-  try {
-    const {response,data}=await firebaseAuthRest(env,"accounts:sendOobCode",{
-      requestType:"PASSWORD_RESET",email
-    });
-    if(!response.ok) {
-      const firebaseCode=String(data.error?.message||"").split(/\s*:\s*/)[0].toUpperCase();
-      // Do not disclose whether an address has a BitSecure account.
-      if(firebaseCode==="EMAIL_NOT_FOUND")return jsonResponse({sent:true},200,headers);
-      const status=firebaseCode==="TOO_MANY_ATTEMPTS_TRY_LATER"?429:502;
-      return jsonResponse({sent:false,error:"Unable to process the password-reset request right now. Please try again."},status,headers);
-    }
-    return jsonResponse({sent:true},200,headers);
-  } catch {
-    return jsonResponse({sent:false,error:"Unable to process the password-reset request right now. Please try again."},502,headers);
-  }
-}
-
 async function createRazorpayOrder(request,env,headers) {
   if(!env.RAZORPAY_KEY_ID||!env.RAZORPAY_KEY_SECRET)return jsonResponse({error:"Payment service is not configured."},503,headers);
   let body;try{body=await request.json();}catch{return jsonResponse({error:"Request body must be valid JSON."},400,headers);}
@@ -391,6 +332,35 @@ async function firestoreDeleteTree(env,documentPath) {
 async function firestoreUpdateFields(env,documentPath,fields) {
   const mask=Object.keys(fields).map(k=>"updateMask.fieldPaths="+encodeURIComponent(k)).join("&");
   return firestoreRequest(env,documentPath,"PATCH",{fields},"?"+mask);
+}
+async function firestoreBatchDelete(env,paths) {
+  // documents:batchWrite deletes many documents per subrequest (idempotent: missing docs are fine).
+  const token=await firestoreAccessToken(env);
+  const base=FIRESTORE_ROOT+"/projects/"+encodeURIComponent(projectId(env))+"/databases/(default)/documents";
+  for(let i=0;i<paths.length;i+=400) {
+    const writes=paths.slice(i,i+400).map(path=>({delete:"projects/"+projectId(env)+"/databases/(default)/documents/"+path}));
+    const response=await fetch(base+":batchWrite",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({writes})});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error?.message||"Unable to remove follow relationships.");
+    const failed=(data.status||[]).find(item=>item&&item.code);
+    if(failed)throw new Error(failed.message||"Unable to remove a follow relationship.");
+  }
+}
+async function removeFollowEdges(env,uid) {
+  // Each follow is stored twice: users/{a}/following/{b} and users/{b}/followers/{a}. Deleting
+  // users/{uid} only removes this user's halves, so delete the counterpart halves that live under
+  // other users' documents. Own edges are left in place until the users/{uid} tree is deleted, so a
+  // failed attempt can simply be retried.
+  const id=encodeURIComponent(uid);
+  const [following,followers]=await Promise.all([
+    firestoreListDocuments(env,"users/"+id+"/following"),
+    firestoreListDocuments(env,"users/"+id+"/followers")
+  ]);
+  const lastSegment=doc=>String(doc.name||"").split("/").pop();
+  const paths=[];
+  for(const edge of following){const other=lastSegment(edge);if(other&&other!==id)paths.push("users/"+other+"/followers/"+id);}
+  for(const edge of followers){const other=lastSegment(edge);if(other&&other!==id)paths.push("users/"+other+"/following/"+id);}
+  if(paths.length)await firestoreBatchDelete(env,paths);
 }
 async function removeLeagueMemberships(env,uid) {
   const weeks=await firestoreListDocuments(env,"leagueWeeks");
@@ -477,6 +447,7 @@ async function deleteAccount(request,env,headers) {
     await removeLeagueMemberships(env,identity.localId);
     await anonymizeContributions(env,identity.localId,identity.email||"");
     await releaseUsernameReservation(env,identity.localId);
+    await removeFollowEdges(env,identity.localId);
     await firestoreDeleteTree(env,"publicProfiles/"+identity.localId);
     await firestoreDeleteTree(env,"users/"+identity.localId);
     await deleteFirebaseAccount(env,idToken);
@@ -530,13 +501,11 @@ export default {
   async fetch(request,env) {
     const url=new URL(request.url),cors=corsHeaders(request,env||{});
     if(request.method==="OPTIONS")return new Response(null,{headers:cors});
-    if(url.pathname==="/api/auth/signup")return request.method==="POST"?createAuthAccount(request,env||{},cors):jsonResponse({created:false,error:"Method not allowed."},405,cors);
-    if(url.pathname==="/api/auth/password-reset")return request.method==="POST"?requestPasswordReset(request,env||{},cors):jsonResponse({sent:false,error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/account/delete")return request.method==="POST"?deleteAccount(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/create-order")return request.method==="POST"?createRazorpayOrder(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/verify-payment")return request.method==="POST"?verifyRazorpayPayment(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
     if(url.pathname==="/api/razorpay-webhook")return request.method==="POST"?handleWebhook(request,env||{},cors):jsonResponse({error:"Method not allowed."},405,cors);
-    if(url.pathname==="/health")return jsonResponse({ok:true,service:"DC_Project DNS, Razorpay and Turnstile API",checks:{turnstile:!!(env.TURNSTILE_SECRET_KEY&&env.TURNSTILE_ALLOWED_HOSTNAMES),authEnforcement:!!(env.FIREBASE_WEB_API_KEY&&env.TURNSTILE_SECRET_KEY&&env.TURNSTILE_ALLOWED_HOSTNAMES),accountDeletion:!!env.FIREBASE_WEB_API_KEY,razorpay:!!(env.RAZORPAY_KEY_ID&&env.RAZORPAY_KEY_SECRET),firebase:!!(env.FIREBASE_CLIENT_EMAIL&&env.FIREBASE_PRIVATE_KEY),webhook:!!env.RAZORPAY_WEBHOOK_SECRET}},200,cors);
+    if(url.pathname==="/health")return jsonResponse({ok:true,service:"DC_Project DNS and Razorpay API",checks:{accountDeletion:!!env.FIREBASE_WEB_API_KEY,razorpay:!!(env.RAZORPAY_KEY_ID&&env.RAZORPAY_KEY_SECRET),firebase:!!(env.FIREBASE_CLIENT_EMAIL&&env.FIREBASE_PRIVATE_KEY),webhook:!!env.RAZORPAY_WEBHOOK_SECRET}},200,cors);
     if(url.pathname!=="/trace")return jsonResponse({error:"Use /trace?name=example.com&type=A or the /api payment routes."},404,cors);
     const name=validName(url.searchParams.get("name")),type=(url.searchParams.get("type")||"A").toUpperCase();
     if(!name||!TYPES[type])return jsonResponse({error:"Enter a valid public domain and a supported record type."},400,cors);
