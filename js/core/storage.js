@@ -8,6 +8,7 @@
  */
 
 import { db } from '../auth/firebase-client.js';
+import { fresh, mergeProgress, normaliseProgress } from './progress-merge.js';
 import {
   doc,
   getDoc,
@@ -20,45 +21,13 @@ export const STORE = 'dcl.v2';
 
 const CLOUD_SCHEMA_VERSION = 1;
 const CLOUD_DEBOUNCE_MS = 650;
-const MAX_LEARNING_EVENTS = 5000;
 const accountStore = uid => `${STORE}.user.${uid}`;
 const cloudDoc = uid => doc(db, 'users', uid, 'progress', 'overview');
 
-/**
- * Builds a brand-new, empty progress object.
- * @returns {{visited:Object,flags:Object,ach:Object,runs:Array,stats:Object,notes:Object,tut:Object,theme:string,last:string}}
- */
-export const fresh = () => ({
-  visited: {},
-  flags: {},
-  ach: {},
-  runs: [],
-  stats: { subnetOk: 0, quizBest: 0, quizRuns: 0 },
-  notes: {},
-  tut: {},
-  theme: '',
-  last: '',
-});
+export { fresh };
 
 /** The shared live progress binding used by the rest of the application. */
 export let P = fresh();
-
-function normaliseProgress(value) {
-  const defaults = fresh();
-  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  const result = Object.assign(defaults, source);
-  for (const key of ['visited', 'flags', 'ach', 'notes', 'tut']) {
-    result[key] = result[key] && typeof result[key] === 'object' && !Array.isArray(result[key])
-      ? result[key]
-      : {};
-  }
-  result.runs = Array.isArray(result.runs) ? result.runs : [];
-  result.stats = Object.assign(fresh().stats,
-    result.stats && typeof result.stats === 'object' ? result.stats : {});
-  result.theme = typeof result.theme === 'string' ? result.theme : '';
-  result.last = typeof result.last === 'string' ? result.last : '';
-  return result;
-}
 
 function readSnapshot(key) {
   try {
@@ -93,75 +62,6 @@ function persistLocal(progress, uid, clientUpdatedAt = Date.now()) {
   } catch (error) {
     // The in-memory app must still work when browser storage is blocked or full.
   }
-}
-
-function mergeTimestampMaps(localMap, cloudMap) {
-  const merged = { ...cloudMap, ...localMap };
-  for (const key of Object.keys(merged)) {
-    const localValue = localMap?.[key];
-    const cloudValue = cloudMap?.[key];
-    if (typeof localValue === 'number' && typeof cloudValue === 'number') {
-      merged[key] = Math.max(localValue, cloudValue);
-    } else if (localValue === undefined) {
-      merged[key] = cloudValue;
-    } else if (cloudValue === undefined) {
-      merged[key] = localValue;
-    }
-  }
-  return merged;
-}
-
-/**
- * Merge snapshots conservatively: union visited markers/achievements/flags, preserve the higher
- * numeric stats and best scores, deduplicate run history, and take preference/note fields from the
- * newest snapshot. This avoids losing progress when two devices have been used offline.
- */
-function mergeProgress(localValue, cloudValue, localTime = 0, cloudTime = 0) {
-  const local = normaliseProgress(localValue);
-  const cloud = normaliseProgress(cloudValue);
-  const localIsNewer = localTime >= cloudTime;
-  const newer = localIsNewer ? local : cloud;
-  const older = localIsNewer ? cloud : local;
-
-  const runsByKey = new Map();
-  for (const run of [...(cloud.runs || []), ...(local.runs || [])]) {
-    if (!run || typeof run !== 'object') continue;
-    const key = run.ts != null ? String(run.ts) : JSON.stringify(run);
-    runsByKey.set(key, run);
-  }
-  const runs = [...runsByKey.values()]
-    .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
-    .slice(0, 12);
-
-  const stats = { ...cloud.stats, ...local.stats };
-  for (const key of new Set([...Object.keys(local.stats), ...Object.keys(cloud.stats)])) {
-    const a = local.stats[key];
-    const b = cloud.stats[key];
-    if (typeof a === 'number' && typeof b === 'number') stats[key] = Math.max(a, b);
-    else if (a === undefined) stats[key] = b;
-    else if (b === undefined) stats[key] = a;
-  }
-
-  const eventById = new Map();
-  for (const event of [...(cloud.notes.learningEvents || []), ...(local.notes.learningEvents || [])]) {
-    if (event && event.id) eventById.set(event.id, event);
-  }
-  const learningEvents = [...eventById.values()]
-    .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
-    .slice(0, MAX_LEARNING_EVENTS);
-
-  return normaliseProgress({
-    ...newer,
-    visited: mergeTimestampMaps(local.visited, cloud.visited),
-    flags: mergeTimestampMaps(local.flags, cloud.flags),
-    ach: mergeTimestampMaps(local.ach, cloud.ach),
-    runs,
-    stats,
-    notes: { ...older.notes, ...newer.notes, learningEvents },
-    tut: { ...older.tut, ...newer.tut },
-    theme: newer.theme,
-    last: newer.last || older.last || '',
-  });
 }
 
 let activeUid = null;
@@ -256,7 +156,8 @@ export async function activateProgressForUser(uid) {
         guestSnapshot.progress,
         P,
         guestSnapshot.clientUpdatedAt,
-        Math.max(localSnapshot?.clientUpdatedAt || 0, cloudTime)
+        Math.max(localSnapshot?.clientUpdatedAt || 0, cloudTime),
+        { respectReset: false }
       );
     }
 
@@ -276,7 +177,8 @@ export async function activateProgressForUser(uid) {
           guestSnapshot.progress,
           P,
           guestSnapshot.clientUpdatedAt,
-          localSnapshot?.clientUpdatedAt || 0
+          localSnapshot?.clientUpdatedAt || 0,
+          { respectReset: false }
         );
       }
       cloudReady = false;
@@ -377,10 +279,17 @@ export function deactivateProgressUser() {
 
 /**
  * Clears all progress, achievements and notes but keeps the chosen theme, then saves.
+ * For signed-in accounts the reset is recorded as a timestamp that wins every later merge.
  */
 export function resetProgress() {
   const theme = P.theme;
   P = fresh();
   P.theme = theme;
+  // Stamp the reset so that merging with the cloud copy (or another device's cache) discards
+  // everything recorded before it instead of restoring it.
+  // Guests have nothing to merge with, and their reset must not later wipe an account's data.
+  if (activeUid) P.resetAt = Date.now();
   save();
+  // Push the reset promptly rather than waiting for the debounce, so other devices see it soon.
+  if (activeUid && cloudReady) void flushProgressSync();
 }
