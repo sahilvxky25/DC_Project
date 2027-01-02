@@ -366,7 +366,7 @@ regMod({
                 const success=String(data.rcode) === '0' || String(data.rcode).toUpperCase()==='NOERROR';
                 const primary=answers.find(a=>String(a.type).toUpperCase()===type) || answers[0];
                 const primaryValue=primary ? (typeof primary.data==='object'?JSON.stringify(primary.data):primary.data) : '';
-                const labels={root:'Root server',tld:'TLD server',authoritative:'Authoritative server'};
+                const labels={root:'Root server',tld:'TLD server',delegation:'Delegated zone server','ns-lookup':'Name-server address lookup',authoritative:'Authoritative server'};
                 let html=`<style>
                   .dns-live-results{display:grid;gap:16px;margin-top:16px}
                   .dns-live-hero{position:relative;overflow:hidden;padding:22px;border:1px solid var(--line,rgba(148,163,184,.25));border-radius:16px;background:linear-gradient(135deg,rgba(16,185,129,.12),rgba(59,130,246,.10))}
