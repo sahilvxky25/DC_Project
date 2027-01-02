@@ -8,10 +8,12 @@ import {
   browserSessionPersistence,
   GoogleAuthProvider,
   getRedirectResult,
+  createUserWithEmailAndPassword,
   deleteUser,
   EmailAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
+  sendPasswordResetEmail,
   reauthenticateWithCredential,
   setPersistence,
   signInWithEmailAndPassword,
@@ -21,10 +23,13 @@ import {
   updatePassword,
   reauthenticateWithPopup
 } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js';
+import { mountCaptcha } from './captcha.js';
 
 const loginScreen = document.getElementById('login-screen');
 const appScreen = document.querySelector('.app');
 const loginForm = document.getElementById('login-form');
+// Local, browser-side CAPTCHA (no third party). It is friction, not a security boundary.
+const captcha = mountCaptcha(document.getElementById('captcha-field'));
 const emailInput = document.getElementById('login-email');
 const passwordInput = document.getElementById('login-password');
 const errorBox = document.getElementById('login-error');
@@ -242,8 +247,6 @@ function setMode(mode) {
   passwordInput.autocomplete = signingUp ? 'new-password' : 'current-password';
   passwordInput.placeholder = signingUp ? 'At least 8 characters' : 'Your password';
   forgotPasswordLink.hidden = signingUp;
-  turnstilePanel.hidden = !signingUp;
-  if (signingUp) showTurnstile().catch(error => setMessage(error.message));
   document.getElementById('login-title').textContent = signingUp ? 'Create your account.' : 'Welcome back.';
   intro.textContent = signingUp
     ? 'Create your BitSecure account to get started with the networking lab.'
@@ -253,6 +256,7 @@ function setMode(mode) {
     : 'Sign In <span aria-hidden="true">→</span>';
   googleSignInBtn.querySelector('span').textContent = signingUp ? 'Sign up with Google' : 'Continue with Google';
   setMessage('');
+  captcha.reset();
 }
 
 function showVerificationNotice(email) {
@@ -336,79 +340,6 @@ getRedirectResult(auth).catch(error => {
   googleSignInBtn.disabled = false;
 });
 
-
-// Cloudflare Turnstile protects account creation and password-reset requests.
-// Replace the public site key with the key for bitsecure-ten.vercel.app.
-const TURNSTILE_SITE_KEY = '0x4AAAAAAHJMoXnZaL7BgACE';
-const TURNSTILE_AUTH_BASE_URL = RAZORPAY_API_BASE_URL + '/api/auth';
-const turnstileContainer = document.getElementById('turnstile-widget');
-const turnstilePanel = document.getElementById('turnstile-panel');
-let turnstileWidgetId = null;
-let turnstileToken = '';
-let turnstileScriptPromise = null;
-
-function loadTurnstile() {
-  if (window.turnstile) return Promise.resolve(window.turnstile);
-  if (!turnstileScriptPromise) {
-    turnstileScriptPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-      script.async = true;
-      script.defer = true;
-      script.onload = () => window.turnstile ? resolve(window.turnstile) : reject(new Error('Turnstile did not load.'));
-      script.onerror = () => reject(new Error('Security check could not load. Check your connection and retry.'));
-      document.head.appendChild(script);
-    });
-  }
-  return turnstileScriptPromise;
-}
-
-async function showTurnstile() {
-  turnstilePanel.hidden = false;
-  if (!TURNSTILE_SITE_KEY || TURNSTILE_SITE_KEY.startsWith('REPLACE_')) {
-    throw new Error('Security verification is not configured yet. Please contact the site administrator.');
-  }
-  const turnstile = await loadTurnstile();
-  if (turnstileWidgetId === null) {
-    turnstileWidgetId = turnstile.render(turnstileContainer, {
-      sitekey: TURNSTILE_SITE_KEY,
-      theme: 'auto',
-      size: 'flexible',
-      action: 'account_security',
-      callback: token => { turnstileToken = token; },
-      'expired-callback': () => { turnstileToken = ''; },
-      'error-callback': () => { turnstileToken = ''; }
-    });
-  } else {
-  }
-}
-
-async function callTurnstileProtectedAuth(endpoint, payload) {
-  if (!turnstileToken) throw new Error('Complete the security check before continuing.');
-  const token = turnstileToken;
-  turnstileToken = '';
-  if (window.turnstile && turnstileWidgetId !== null) window.turnstile.reset(turnstileWidgetId);
-
-  let response;
-  try {
-    response = await fetch(`${TURNSTILE_AUTH_BASE_URL}/${endpoint}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...payload, token })
-    });
-  } catch {
-    throw new Error('Could not securely process your request. Check your connection and try again.');
-  }
-
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(result.error || 'The secure authentication request failed. Please try again.');
-    if (result.code) error.code = result.code;
-    throw error;
-  }
-  return result;
-}
-
 function validEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
@@ -480,16 +411,18 @@ loginForm.addEventListener('submit', async event => {
     return;
   }
 
+  const captchaResult = captcha.verify();
+  if (!captchaResult.ok) {
+    setMessage(captchaResult.message);
+    return;
+  }
+
   submitBtn.disabled = true;
   let keepAuthLoading = false;
   showAuthLoading(authMode === 'signup' ? 'Creating your account...' : 'Signing in...');
   try {
     if (authMode === 'signup') {
-      const created = await callTurnstileProtectedAuth('signup', { email, password });
-      if (created.created !== true) throw new Error('The server did not confirm account creation.');
-      // The Worker creates the Firebase Auth account only after Siteverify accepts this token.
-      // Sign in afterward so the Firebase SDK can establish the browser session normally.
-      const credential = await signInWithEmailAndPassword(auth, email, password);
+      const credential = await createUserWithEmailAndPassword(auth, email, password);
       try {
         await updateProfile(credential.user, { displayName: name });
         currentUserProfile = await claimUsername(credential.user, username, name);
@@ -535,6 +468,7 @@ loginForm.addEventListener('submit', async event => {
     setMessage(friendlyError(error));
   } finally {
     submitBtn.disabled = false;
+    captcha.reset();
     if (!keepAuthLoading) hideAuthLoading();
   }
 });
@@ -549,16 +483,15 @@ forgotPasswordLink.addEventListener('click', async event => {
     return;
   }
 
+  const captchaResult = captcha.verify();
+  if (!captchaResult.ok) {
+    setMessage(captchaResult.message);
+    return;
+  }
+
   forgotPasswordLink.setAttribute('aria-disabled', 'true');
   try {
-    await showTurnstile();
-    turnstilePanel.hidden = false;
-    if (!turnstileToken) {
-      setMessage('Complete the security check above, then select Forgot password again.');
-      return;
-    }
-    const resetResult = await callTurnstileProtectedAuth('password-reset', { email });
-    if (resetResult.sent !== true) throw new Error('The server did not confirm the password-reset request.');
+    await sendPasswordResetEmail(auth, email);
     setMessage('If an account exists for this email, a password-reset message will be sent.', 'success');
   } catch (error) {
     if (error?.code === 'auth/unauthorized-domain' ||
@@ -567,10 +500,12 @@ forgotPasswordLink.addEventListener('click', async event => {
         error?.code === 'auth/network-request-failed') {
       setMessage(friendlyError(error));
     } else {
-      setMessage(error?.message || 'If an account exists for this email, a password-reset message will be sent.');
+      // Do not reveal whether a particular email address has an account.
+      setMessage('If an account exists for this email, a password-reset message will be sent.', 'success');
     }
   } finally {
     forgotPasswordLink.removeAttribute('aria-disabled');
+    captcha.reset();
   }
 });
 
